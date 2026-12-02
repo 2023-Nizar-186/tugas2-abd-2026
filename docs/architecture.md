@@ -2,7 +2,7 @@
 
 **Mata Kuliah:** Analisis Big Data  
 **Target Check-in:** Pertemuan 10  
-**Nama Tim:** [Isi Nama Tim]  
+**Nama Tim:** Elang 
 **Topik / Judul Produk Data:** NYC Mobility Analytics Dashboard — Analisis Pola Mobilitas dan Perjalanan Taksi Berdasarkan Waktu, Lokasi, Jarak, dan Tarif.
 
 ---
