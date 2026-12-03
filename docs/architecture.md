@@ -357,9 +357,9 @@ Pembagian tugas dilakukan berdasarkan komponen utama pengembangan produk data.
 
 | Anggota Tim | Tanggung Jawab Utama di Phase 1–4 |
 |-------------|-------------------------------------|
-| Mahasiswa 1 | Lead Architect, arsitektur sistem, pengelolaan dataset & skrip ekstraksi/sampling Parquet, peta spasial (TLC Taxi Zones lookup), integrasi Dockerfile, dan deployment HuggingFace Spaces. |
-| Mahasiswa 2 | Backend Developer: kueri analitik DuckDB (KPI, temporal, distribusi, lokasi, anomali), transformasi Polars, data cleaning, dan implementasi caching (@st.cache_data). |
-| Mahasiswa 3 | Frontend Developer: kerangka antarmuka Streamlit, 4 kartu KPI, 5 widget sidebar filter, 4 tab chart Plotly, tabel detail + export CSV, dan finalisasi laporan README.md. |
+| Mahasiswa 1 | Lead Architect & Integration Bridge: Arsitektur sistem, pengelolaan dataset/sample & skrip ekstraksi, lapisan penghubung backend–frontend (menyatukan fungsi query/transformasi + pemetaan zona lokasi agar siap dipakai UI), Dockerfile, dan deployment HuggingFace Spaces. |
+| Mahasiswa 2 | Backend & Data Engine: Kueri SQL DuckDB, transformasi & pembersihan data Polars (durasi, waktu, tarif, jarak, anomali), serta optimasi performa & caching (@st.cache_data). |
+| Mahasiswa 3 | Frontend & Visualisasi: Tampilan Streamlit, sidebar filter (tanggal, PULocationID, DOLocationID, payment type, rate code), 4 kartu KPI, 4 tab chart Plotly, tabel detail + download CSV, serta penyempurnaan laporan README.md. |
 
 Setiap anggota bertanggung jawab terhadap komponen yang dikerjakan serta berkolaborasi dalam proses integrasi, pengujian, dan penyelesaian produk data.
 
