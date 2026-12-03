@@ -58,7 +58,7 @@ Penelitian ini menggunakan dataset Yellow Taxi Trip Records tahun 2025.
 | **Nama Dataset** | NYC Yellow Taxi Trip Records 2025 |
 | **Sumber Resmi** | NYC Taxi and Limousine Commission (TLC) / NYC OpenData |
 | **Format Awal** | Parquet |
-| **Ukuran Data** | Sekitar 48 juta baris dan 21 kolom berdasarkan katalog NYC OpenData. Ukuran file dalam MB/GB akan dicatat setelah pengunduhan. |
+| **Ukuran Data** | 48 juta baris dan 21 kolom berdasarkan katalog NYC OpenData. Ukuran file 445MB. |
 | **Dimensi Waktu / Temporal** | Januari–Desember 2025 |
 | **Frekuensi Data** | Catatan perjalanan individual |
 | **Fitur / Kolom Kunci** | VendorID, tpep_pickup_datetime, tpep_dropoff_datetime, passenger_count, trip_distance, RatecodeID, PULocationID, DOLocationID, payment_type, fare_amount, tip_amount, tolls_amount, total_amount, congestion_surcharge, airport_fee, dan cbd_congestion_fee. |
