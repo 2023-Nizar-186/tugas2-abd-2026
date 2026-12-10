@@ -1,52 +1,220 @@
-from typing import Any, Union
-import duckdb
+"""Utilitas: konstanta, label resmi NYC TLC, filter -> SQL, pemuat data, transformasi Polars."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import urllib.request
+from datetime import date, timedelta
+from pathlib import Path
+from typing import NamedTuple
+
 import polars as pl
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+FILE_PATTERN = "yellow_tripdata_2025-*.parquet"
+DEFAULT_URL_TEMPLATE = (
+    "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2025-{month:02d}.parquet"
+)
 
-def format_rupiah(nilai: Union[int, float]) -> str:
-    """Memformat nilai numerik menjadi representasi mata uang Rupiah Indonesia (Rp).
+MIN_DATE = date(2025, 1, 1)
+MAX_DATE = date(2025, 12, 31)
 
-    Args:
-        nilai: Angka numerik (integer atau float).
+ZONE_IDS = list(range(1, 266))
 
-    Returns:
-        str: String terformat seperti 'Rp 1.500.000'.
+PAYMENT_LABELS = {
+    0: "Flex Fare Trip",
+    1: "Credit Card",
+    2: "Cash",
+    3: "No Charge",
+    4: "Dispute",
+    5: "Unknown",
+    6: "Voided Trip",
+}
+
+RATECODE_LABELS = {
+    1: "Standard Rate",
+    2: "JFK",
+    3: "Newark",
+    4: "Nassau or Westchester",
+    5: "Negotiated Fare",
+    6: "Group Ride",
+    99: "Null/Unknown",
+}
+
+DOW_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+# Nama kolom PERSIS sesuai skema dataset.
+TRIP_COLUMNS = [
+    "VendorID",
+    "tpep_pickup_datetime",
+    "tpep_dropoff_datetime",
+    "passenger_count",
+    "trip_distance",
+    "RatecodeID",
+    "store_and_fwd_flag",
+    "PULocationID",
+    "DOLocationID",
+    "payment_type",
+    "fare_amount",
+    "extra",
+    "mta_tax",
+    "tip_amount",
+    "tolls_amount",
+    "improvement_surcharge",
+    "total_amount",
+    "congestion_surcharge",
+    "Airport_fee",
+    "cbd_congestion_fee",
+]
+
+
+class Filters(NamedTuple):
+    """Filter dashboard. Tuple kosong = semua nilai (tanpa filter)."""
+
+    start: str  # ISO date, inklusif
+    end: str  # ISO date, inklusif
+    pickup_zones: tuple = ()
+    dropoff_zones: tuple = ()
+    payment_types: tuple = ()
+    rate_codes: tuple = ()
+
+
+def zone_label(zone_id: int) -> str:
+    return f"Zone {zone_id}"
+
+
+def payment_label(code: int) -> str:
+    return f"{code} - {PAYMENT_LABELS.get(code, 'Other')}"
+
+
+def ratecode_label(code: int) -> str:
+    return f"{code} - {RATECODE_LABELS.get(code, 'Other')}"
+
+
+def _in_clause(column: str, values: tuple) -> str:
+    items = ",".join(str(int(v)) for v in values)
+    return f"{column} IN ({items})"
+
+
+def build_where(f: Filters) -> str:
+    """Bangun klausa WHERE dari filter (semua nilai divalidasi sebagai date/int)."""
+    start = date.fromisoformat(f.start)
+    end_exclusive = date.fromisoformat(f.end) + timedelta(days=1)
+    conditions = [
+        f"tpep_pickup_datetime >= TIMESTAMP '{start.isoformat()} 00:00:00'",
+        f"tpep_pickup_datetime < TIMESTAMP '{end_exclusive.isoformat()} 00:00:00'",
+    ]
+    if f.pickup_zones:
+        conditions.append(_in_clause("PULocationID", f.pickup_zones))
+    if f.dropoff_zones:
+        conditions.append(_in_clause("DOLocationID", f.dropoff_zones))
+    if f.payment_types:
+        conditions.append(_in_clause("payment_type", f.payment_types))
+    if f.rate_codes:
+        conditions.append(_in_clause("RatecodeID", f.rate_codes))
+    return " AND ".join(conditions)
+
+
+# ----------------------------------------------------------------------------
+# Pemuat data
+# ----------------------------------------------------------------------------
+def get_data_dir() -> Path:
+    return Path(os.environ.get("ABD_DATA_DIR", str(PROJECT_ROOT / "data")))
+
+
+def glob_pattern() -> str:
+    """Pola glob dengan forward slash (aman untuk DuckDB di Windows) dan kutip ter-escape."""
+    return f"{get_data_dir().as_posix()}/{FILE_PATTERN}".replace("'", "''")
+
+
+def selected_months() -> list[int]:
+    raw = os.environ.get("ABD_MONTHS", "").strip()
+    if not raw:
+        return list(range(1, 13))
+    months = sorted(
+        {int(x) for x in raw.split(",") if x.strip().isdigit() and 1 <= int(x) <= 12}
+    )
+    return months or list(range(1, 13))
+
+
+def _download_file(url: str, dest: Path) -> None:
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    request = urllib.request.Request(url, headers={"User-Agent": "abd-tugas2/1.0"})
+    with urllib.request.urlopen(request, timeout=120) as response, open(tmp, "wb") as fh:
+        shutil.copyfileobj(response, fh, length=1024 * 1024)
+    os.replace(tmp, dest)
+
+
+def ensure_data() -> list[Path]:
+    """Pakai file Parquet lokal jika ada; jika tidak, unduh otomatis dari NYC TLC.
+
+    Env opsional:
+      ABD_DATA_DIR           folder data (default: <proyek>/data)
+      ABD_MONTHS             contoh "1,2,3" -> hanya unduh bulan tsb (hemat disk/RAM di cloud)
+      ABD_DATA_URL_TEMPLATE  template URL berisi {month:02d}
     """
-    if nilai is None:
-        return "Rp 0"
-    return f"Rp {nilai:,.0f}".replace(",", ".")
+    data_dir = get_data_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    existing = sorted(data_dir.glob(FILE_PATTERN))
+    if existing:
+        return existing
+
+    template = os.environ.get("ABD_DATA_URL_TEMPLATE", DEFAULT_URL_TEMPLATE)
+    errors: list[str] = []
+    for month in selected_months():
+        dest = data_dir / f"yellow_tripdata_2025-{month:02d}.parquet"
+        try:
+            _download_file(template.format(month=month), dest)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"bulan {month:02d}: {exc}")
+
+    files = sorted(data_dir.glob(FILE_PATTERN))
+    if not files:
+        raise RuntimeError(
+            "Tidak ada file Parquet di folder data dan unduhan otomatis gagal. "
+            + "; ".join(errors)
+        )
+    return files
 
 
-def format_angka_ringkas(angka: Union[int, float]) -> str:
-    """Memformat angka besar menjadi notasi ringkas (K, M, B).
+# ----------------------------------------------------------------------------
+# Transformasi Polars
+# ----------------------------------------------------------------------------
+def add_trip_columns(df: pl.DataFrame) -> pl.DataFrame:
+    """Tambah durasi perjalanan (menit) dan label payment/rate code."""
+    return df.with_columns(
+        (
+            (pl.col("tpep_dropoff_datetime") - pl.col("tpep_pickup_datetime")).dt.total_seconds()
+            / 60.0
+        )
+        .round(2)
+        .alias("trip_duration_min"),
+        pl.col("payment_type")
+        .cast(pl.Int64, strict=False)
+        .replace_strict(PAYMENT_LABELS, default="Other", return_dtype=pl.String)
+        .alias("payment_label"),
+        pl.col("RatecodeID")
+        .cast(pl.Int64, strict=False)
+        .replace_strict(RATECODE_LABELS, default="Other", return_dtype=pl.String)
+        .alias("rate_code_label"),
+    )
 
-    Args:
-        angka: Nilai numerik.
 
-    Returns:
-        str: Notasi ringkas misal 1.2M, 500K.
-    """
-    if angka is None:
-        return "0"
-    abs_angka = abs(angka)
-    if abs_angka >= 1_000_000_000:
-        return f"{angka / 1_000_000_000:.2f} B"
-    elif abs_angka >= 1_000_000:
-        return f"{angka / 1_000_000:.2f} M"
-    elif abs_angka >= 1_000:
-        return f"{angka / 1_000:.1f} K"
-    else:
-        return f"{angka:.2f}"
+def moving_average(
+    df: pl.DataFrame, value_col: str, window: int, out_col: str = "moving_avg"
+) -> pl.DataFrame:
+    return df.with_columns(pl.col(value_col).rolling_mean(window_size=window).alias(out_col))
 
 
-def load_parquet_aman(filepath_glob: str) -> pl.DataFrame:
-    """Membaca file Parquet menggunakan Polars scan lazy evaluation yang aman.
+def fmt_int(value: float) -> str:
+    return f"{int(value):,}"
 
-    Args:
-        filepath_glob: Pola path file (misal 'data/*.parquet').
 
-    Returns:
-        pl.DataFrame: Hasil evaluasi DataFrame.
-    """
-    return pl.scan_parquet(filepath_glob).collect()
+def fmt_money(value: float) -> str:
+    return f"${value:,.2f}"
 
+
+def format_peak(dow: int, hour: int) -> str:
+    return f"{DOW_NAMES[int(dow) - 1]} {int(hour):02d}:00-{(int(hour) + 1) % 24:02d}:00"
