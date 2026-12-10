@@ -18,6 +18,8 @@ data/processed/
 *.csv
 *.zip
 *.tar.gz
+*.xlsx
+.tmp
 !data/README.md
 
 # OS
