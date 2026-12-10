@@ -1,8 +1,8 @@
 ---
-title: Dashboard Analitik Big Data
-emoji: 📊
-colorFrom: blue
-colorTo: green
+title: NYC Mobility Analytics Dashboard
+emoji: 🚕
+colorFrom: yellow
+colorTo: blue
 sdk: docker
 app_port: 8501
 pinned: false
