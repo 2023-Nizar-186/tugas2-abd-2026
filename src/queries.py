@@ -33,6 +33,7 @@ from src.utils import (
 
 _lock = threading.Lock()
 _con: duckdb.DuckDBPyConnection | None = None
+_precomputed_anomaly: bool | None = None
 
 GRAINS = ("hour", "day", "week", "month")
 ZONE_COLUMNS = {"pickup": "PULocationID", "dropoff": "DOLocationID"}
@@ -71,7 +72,7 @@ def _parquet_source() -> str:
 
 def get_connection() -> duckdb.DuckDBPyConnection:
     """Create one in-memory DuckDB connection over local or Hugging Face Parquet files."""
-    global _con
+    global _con, _precomputed_anomaly
     with _lock:
         if _con is None:
             source = _parquet_source()
@@ -83,16 +84,18 @@ def get_connection() -> duckdb.DuckDBPyConnection:
                 f"read_parquet({source}, union_by_name = true)"
             )
             _con = con
+            _precomputed_anomaly = None
         return _con
 
 
 def reset_connection() -> None:
     """Close the connection; primarily used by tests that switch data directories."""
-    global _con
+    global _con, _precomputed_anomaly
     with _lock:
         if _con is not None:
             _con.close()
         _con = None
+        _precomputed_anomaly = None
 
 
 def _run(sql: str) -> pl.DataFrame:
@@ -103,9 +106,29 @@ def _run(sql: str) -> pl.DataFrame:
         cursor.close()
 
 
+def _has_precomputed_anomaly() -> bool:
+    global _precomputed_anomaly
+    if _precomputed_anomaly is None:
+        columns = set(_run("DESCRIBE trips")["column_name"].to_list())
+        _precomputed_anomaly = "is_anomaly" in columns
+    return _precomputed_anomaly
+
+
+def _valid_trip_condition() -> str:
+    if _has_precomputed_anomaly():
+        return "NOT COALESCE(is_anomaly, FALSE)"
+    return VALID_TRIP
+
+
+def _anomaly_condition() -> str:
+    if _has_precomputed_anomaly():
+        return "COALESCE(is_anomaly, FALSE)"
+    return f"({ANY_ANOMALY})"
+
+
 def _where(filters: Filters, valid_only: bool = True) -> str:
     base = build_where(filters)
-    return f"{base} AND {VALID_TRIP}" if valid_only else base
+    return f"{base} AND {_valid_trip_condition()}" if valid_only else base
 
 
 def _check(value, allowed, name: str) -> None:
@@ -190,6 +213,41 @@ def kpi_summary(filters: Filters, valid_only: bool = True) -> dict:
             FROM trips WHERE {_where(filters, valid_only)}"""
     ).row(0, named=True)
     return {key: value if value is not None else 0 for key, value in row.items()}
+
+
+def kpi_and_peak(filters: Filters, valid_only: bool = True) -> tuple[dict, pl.DataFrame]:
+    """Return KPI summary and weekday/hour counts from a single filtered scan."""
+    rows = _run(
+        f"""WITH base AS (
+                SELECT isodow(tpep_pickup_datetime) AS pickup_dow,
+                       hour(tpep_pickup_datetime) AS pickup_hour,
+                       total_amount, trip_distance
+                FROM trips WHERE {_where(filters, valid_only)}
+            )
+            SELECT pickup_dow, pickup_hour,
+                   COUNT(*) AS trips,
+                   AVG(total_amount) AS avg_fare,
+                   AVG(trip_distance) AS avg_distance,
+                   SUM(total_amount) AS total_revenue
+            FROM base
+            GROUP BY GROUPING SETS ((pickup_dow, pickup_hour), ())
+            ORDER BY 1 NULLS LAST, 2 NULLS LAST"""
+    )
+    summary = rows.filter(pl.col("pickup_dow").is_null()).row(0, named=True)
+    counts = rows.filter(pl.col("pickup_dow").is_not_null()).select(
+        "pickup_dow", "pickup_hour", "trips"
+    )
+    kpi = {
+        "total_trips": summary["trips"] or 0,
+        "avg_fare": summary["avg_fare"] if summary["avg_fare"] is not None else 0,
+        "avg_distance": summary["avg_distance"]
+        if summary["avg_distance"] is not None
+        else 0,
+        "total_revenue": summary["total_revenue"]
+        if summary["total_revenue"] is not None
+        else 0,
+    }
+    return kpi, counts
 
 
 def trips_by_period(
@@ -342,7 +400,7 @@ def anomaly_unique_count(filters: Filters) -> int:
     """Count records matching at least one anomaly rule, without double-counting."""
     row = _run(
         f"""SELECT COUNT(*) AS unique_anomalies FROM trips
-            WHERE {build_where(filters)} AND ({ANY_ANOMALY})"""
+            WHERE {build_where(filters)} AND {_anomaly_condition()}"""
     ).row(0, named=True)
     return int(row["unique_anomalies"])
 
@@ -354,7 +412,7 @@ def anomaly_samples(filters: Filters, limit: int = 200) -> pl.DataFrame:
         f"""SELECT tpep_pickup_datetime, tpep_dropoff_datetime, PULocationID, DOLocationID,
                    trip_distance, fare_amount, total_amount, payment_type, RatecodeID
             FROM trips
-            WHERE {build_where(filters)} AND ({ANY_ANOMALY})
+            WHERE {build_where(filters)} AND {_anomaly_condition()}
             ORDER BY abs(total_amount) DESC NULLS LAST
             LIMIT {limit}"""
     )

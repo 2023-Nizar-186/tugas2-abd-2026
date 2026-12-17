@@ -10,11 +10,16 @@ import streamlit as st
 
 from src import queries
 
-_cache = st.cache_data(ttl=3600, show_spinner=False, max_entries=128)
+_cache = st.cache_data(
+    ttl=3600,
+    show_spinner="Loading data from Hugging Face...",
+    max_entries=128,
+)
 
 dataset_overview = _cache(queries.dataset_overview)
 filter_options = _cache(queries.filter_options)
 kpi_summary = _cache(queries.kpi_summary)
+kpi_and_peak = _cache(queries.kpi_and_peak)
 trips_by_period = _cache(queries.trips_by_period)
 daily_trend = _cache(queries.daily_trend)
 hourly_pattern = _cache(queries.hourly_pattern)
