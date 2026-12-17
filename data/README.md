@@ -1,37 +1,31 @@
-# Panduan Dataset — Tugas 2 (Data Product)
+# Dataset NYC Yellow Taxi 2025
 
-Folder ini digunakan untuk menempatkan dataset yang dipakai dalam dashboard analitik.
+Data sumber adalah **NYC TLC Yellow Taxi Trip Records tahun 2025**, disediakan sebagai file Parquet per bulan melalui [halaman resmi TLC](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
 
-> **PENTING:** Jangan pernah melakukan `git commit` atau `git push` file dataset besar (>100MB) langsung ke repository GitHub! File data besar harus diabaikan melalui `.gitignore`.
+## Penyiapan
 
----
+Aplikasi mencari file dengan nama:
 
-## Informasi Dataset Kelompok
-
-- **Nama Dataset:** [Isi nama dataset]
-- **Sumber Data:** [Tautan sumber resmi / URL portal]
-- **Ukuran File Mentah:** [Ukuran dalam MB / GB]
-- **Jumlah Baris:** [Jumlah baris data, minimal >500 MB atau >1 Juta Baris]
-- **Format File:** [CSV / Parquet]
-
----
-
-## Instruksi Pengunduhan & Penyiapan Data
-
-Tuliskan perintah atau script untuk mengunduh dataset secara otomatis:
-
-```bash
-# Contoh pengunduhan menggunakan curl / wget:
-# curl -L -o data/dataset_mentah.parquet https://url-sumber-data.com/data.parquet
+```text
+yellow_tripdata_2025-01.parquet
+...
+yellow_tripdata_2025-12.parquet
 ```
 
----
+Jika file yang diminta tidak tersedia, aplikasi mengunduhnya saat startup dari endpoint Parquet bulanan resmi TLC. Secara default semua 12 bulan diminta. Atur `ABD_MONTHS` untuk memilih bulan, misalnya `1,2,3`; daftar bulan yang diminta harus tersedia atau berhasil diunduh. File sementara yang gagal diunduh tidak digunakan sebagai data.
 
-## Skema Struktur Kolom Data
+Lokasi default adalah folder `data/` pada repository. Gunakan `ABD_DATA_DIR` untuk menetapkan lokasi lain. File Parquet diabaikan Git dan Docker image; jangan commit file dataset besar.
 
-| Nama Kolom | Tipe Data | Deskripsi Makna Bisnis |
-|------------|:---------:|------------------------|
-| `timestamp` | Datetime | Waktu pencatatan observasi |
-| `wilayah` | Utf8 | Nama provinsi / kota / stasiun |
-| `kategori` | Utf8 | Pengelompokan jenis data |
-| `nilai_metrik` | Float64 | Angka pengukuran utama |
+## Skema
+
+Query dashboard menggunakan kolom yang tersedia pada rekaman TLC, termasuk:
+
+| Kolom | Keterangan |
+|---|---|
+| `tpep_pickup_datetime`, `tpep_dropoff_datetime` | Waktu pickup dan drop-off |
+| `PULocationID`, `DOLocationID` | ID zona pickup dan tujuan |
+| `trip_distance`, `passenger_count` | Jarak dan jumlah penumpang |
+| `fare_amount`, `tip_amount`, `total_amount` | Komponen pembayaran |
+| `payment_type`, `RatecodeID` | Kategori pembayaran dan rate |
+
+Kolom opsional dan perubahan skema antarbulan ditangani dengan pembacaan DuckDB `union_by_name`. Peta tidak disertakan karena data batas/koordinat zona bukan bagian dari dataset yang dipakai aplikasi.

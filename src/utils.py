@@ -157,24 +157,28 @@ def ensure_data() -> list[Path]:
     data_dir = get_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    existing = sorted(data_dir.glob(FILE_PATTERN))
-    if existing:
-        return existing
-
     template = os.environ.get("ABD_DATA_URL_TEMPLATE", DEFAULT_URL_TEMPLATE)
+    months = selected_months()
     errors: list[str] = []
-    for month in selected_months():
+    files = []
+    for month in months:
         dest = data_dir / f"yellow_tripdata_2025-{month:02d}.parquet"
-        try:
-            _download_file(template.format(month=month), dest)
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"bulan {month:02d}: {exc}")
+        if not dest.is_file():
+            try:
+                _download_file(template.format(month=month), dest)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"bulan {month:02d}: {exc}")
+        if dest.is_file():
+            files.append(dest)
 
-    files = sorted(data_dir.glob(FILE_PATTERN))
     if not files:
         raise RuntimeError(
             "Tidak ada file Parquet di folder data dan unduhan otomatis gagal. "
             + "; ".join(errors)
+        )
+    if errors:
+        raise RuntimeError(
+            "Dataset 2025 tidak lengkap untuk bulan yang diminta. " + "; ".join(errors)
         )
     return files
 

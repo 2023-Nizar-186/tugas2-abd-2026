@@ -8,138 +8,138 @@ app_port: 8501
 pinned: false
 ---
 
-> **Catatan:** Blok YAML di atas adalah konfigurasi HuggingFace Spaces (Docker, port 8501). Biarkan tetap berada di baris paling atas README; ubah `title` sesuai nama produk data tim.
+# NYC Mobility Analytics Dashboard
 
-# Tugas 2: Data Product — Dashboard Analitik Interaktif
+Dashboard interaktif untuk mengeksplorasi pola perjalanan, tarif, dan mobilitas zona dari **NYC Yellow Taxi Trip Records 2025**. Filter dan agregasi dijalankan di DuckDB; hasil ringkas diproses dengan Polars dan divisualisasikan menggunakan Plotly di Streamlit.
 
-Template repositori tim untuk **Tugas 2** mata kuliah **Analisis Big Data** (S1 Teknik Informatika / Sistem Informasi).
+## Tujuan
 
----
+Membantu pengguna melihat pola waktu perjalanan, distribusi biaya dan jarak, zona serta rute yang ramai, dan contoh record yang memenuhi aturan anomali. Hasil anomali merupakan penanda pemeriksaan, bukan klaim bahwa record tersebut pasti salah.
 
-## Informasi Umum
+## Dataset
 
-| Parameter | Keterangan |
-|-----------|------------|
-| **Tipe Tugas** | Kelompok (2–3 Mahasiswa) |
-| **Diumumkan** | Pertemuan 8 (Phase 1); repositori dibagikan Pertemuan 9 |
-| **Platform Pengumpulan** | GitHub (fork dari [`UMM-GURU/tugas2-abd-2026`](https://github.com/UMM-GURU/tugas2-abd-2026)) & HuggingFace Spaces |
-| **Bobot Penilaian** | 35% dari Nilai Akhir Mata Kuliah |
-| **Deadline Final** | Minggu 14 |
+- Sumber: [NYC Taxi & Limousine Commission Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
+- Tahun dan tipe: Yellow Taxi Trip Records 2025, format Parquet bulanan.
+- Kolom yang digunakan mencakup waktu pickup/drop-off, zona pickup/drop-off, jarak, fare, total amount, payment type, dan rate code.
+- File Parquet tidak disimpan di Git. Bila tidak tersedia, aplikasi mengunduh file bulan yang dipilih dari sumber resmi TLC. Secara default aplikasi meminta Januari–Desember; `ABD_MONTHS` dapat membatasi bulan untuk pengujian atau deployment dengan ruang penyimpanan terbatas.
+- Aplikasi menganalisis file yang berhasil disediakan. Jumlah record dan rentang tanggal yang tampil di dashboard berasal dari file tersebut, bukan nilai yang ditetapkan di dokumentasi.
 
----
+## Teknologi dan arsitektur
 
-## Tahapan Milestone Pengerjaan (Incremental Milestones)
-
-| Fase | Diberikan | Target Check-in | Deliverable Utama |
-|------|:---------:|:---------------:|-------------------|
-| **Phase 1: Pitch dan Architecture** | Pertemuan 8 | Pertemuan 10 | Pembentukan tim, fork repositori dan pengisian `identitas.md`, pengajuan proposal topik dan skema arsitektur data di `docs/architecture.md`. |
-| **Phase 2: Data Pipeline dan Query Engine** | Pertemuan 10 | Pertemuan 11 | Integrasi DuckDB/Polars backend, skrip ekstraksi data dan caching efisien siap dihubungkan ke Streamlit. |
-| **Phase 3: Streamlit UI dan Staging Space** | Pertemuan 11 | Pertemuan 12 | Prototype dashboard live di HuggingFace Spaces (staging), pengujian interaktivitas widget dan chart Plotly. |
-| **Final Release dan Presentasi** | Pertemuan 12 | Minggu 14 | Final deployment production, video demo 3–5 menit, penyelesaian laporan `README.md`. Presentasi tim bergiliran mulai Minggu 12/13, selesai paling lambat Minggu 14. |
-
----
-
-## Persiapan GitHub
-
-### 1. Fork Repositori Tugas (oleh satu anggota)
-
-Salah satu anggota (ketua kelompok) melakukan fork repositori berikut ke akun GitHub-nya:
-
-https://github.com/UMM-GURU/tugas2-abd-2026
-
-1. Login ke GitHub dan buka repositori di atas.
-2. Klik tombol **Fork** di pojok kanan atas.
-3. Hasil fork akan berada di `https://github.com/USERNAME-KETUA/tugas2-abd-2026`.
-
-### 2. Tambahkan Anggota Lain sebagai Collaborator
-
-Pada repositori hasil fork, buka **Settings → Collaborators → Add people**, lalu undang akun GitHub anggota lain. Setiap anggota wajib menerima undangan tersebut agar dapat melakukan push.
-
-### 3. Clone Repositori
-
-Setiap anggota melakukan clone repositori hasil fork milik ketua:
-
-```bash
-git clone https://github.com/USERNAME-KETUA/tugas2-abd-2026.git
-cd tugas2-abd-2026
+```text
+NYC TLC monthly Parquet files
+        ↓
+DuckDB: filter dan agregasi SQL di sisi backend
+        ↓
+Polars: moving average, label, fitur trip, dan transformasi heatmap
+        ↓
+Streamlit service cache → Plotly charts, KPI, tabel, dan CSV
 ```
 
-### 4. Isi `identitas.md`
+DuckDB membaca kolom/record yang dibutuhkan dari Parquet, sedangkan Polars menerima hasil query yang ringkas atau cuplikan detail terbatas. Cache `st.cache_data` menyimpan hasil query; koneksi DuckDB dikelola sebagai resource. Aplikasi tidak memuat seluruh dataset ke Pandas. Lihat [docs/architecture.md](docs/architecture.md) untuk uraian aliran data.
 
-Isi nama, NIM, dan akun GitHub seluruh anggota pada file [`identitas.md`](identitas.md), lalu commit dan push sebagai commit pertama kelompok:
+## Fitur dashboard
 
-```bash
-git add identitas.md
-git commit -m "Isi identitas kelompok"
-git push origin main
-```
+### Filter global
 
-Kontribusi setiap anggota dinilai dari riwayat commit, jadi pastikan akun GitHub yang dicantumkan sama dengan akun yang digunakan untuk commit.
+- Rentang tanggal pickup.
+- Pickup zone dan drop-off zone.
+- Payment type dan rate code.
+- Tombol **Reset filters**.
 
----
+Filter diterapkan pada query backend dan digunakan oleh KPI maupun seluruh tab.
 
-## Anggota Kelompok dan Peran
+### KPI
 
-Identitas lengkap (nama, NIM, akun GitHub) dicantumkan di [`identitas.md`](identitas.md). Tabel berikut menjelaskan pembagian peran:
+- **Total Trips** dan **Total Revenue** menghitung record yang lolos aturan validitas default.
+- **Average Fare** adalah rata-rata `total_amount`; **Average Distance** dalam mil.
+- **Peak Travel Period** adalah kombinasi hari ISO dan jam pickup dengan volume tertinggi.
 
-| No | Nama | Peran / Kontribusi Utama |
-|:--:|------|--------------------------|
-| 1 | [Nama Mahasiswa 1] | Lead Architect / Data Pipeline |
-| 2 | [Nama Mahasiswa 2] | Backend Query / DuckDB Engine |
-| 3 | [Nama Mahasiswa 3] | Frontend Streamlit / Visualisasi |
+### Tab
 
----
+1. **Temporal Analysis** — tren harian, moving average 7 titik, perjalanan kumulatif, pola per jam, serta heatmap hari-jam.
+2. **Fare & Distribution** — distribusi total amount dan jarak, statistik kuantil dan pagar Tukey, ringkasan anomali serta contoh record yang dapat diunduh. Histogram hanya mencakup nilai non-negatif di bawah batas bin yang ditampilkan. Statistik deskriptif mencakup record cocok filter termasuk anomali.
+3. **Spatial Mobility** — ranking 15 zona pickup/drop-off, 15 rute populer, serta tabel ringkasan. Nilai zona ditampilkan sebagai ID (`Zone N`); peta tidak ditampilkan karena file referensi koordinat/batas zona tidak disediakan.
+4. **Trip Details** — cuplikan perjalanan dengan batas jumlah record, pilihan kolom dan arah urut, format tanggal/angka, serta unduhan CSV.
 
-## Tautan Produk Data
+Aturan anomali mencakup total amount negatif, jarak nol dengan total positif, durasi negatif atau lebih dari 24 jam, jarak lebih dari 100 mil, dan total amount di atas USD 500. Satu record bisa cocok dengan beberapa aturan; karena itu jumlah per kategori tidak boleh dijumlahkan untuk memperoleh jumlah record unik.
 
-- **Live Dashboard (HuggingFace Spaces):** `https://huggingface.co/spaces/[username_hf]/[nama_app]`
-- **Video Demo (3–5 Menit):** `https://youtu.be/[video_id]` atau Google Drive Link
-
----
-
-## Prasyarat dan Menjalankan Dashboard Secara Lokal
-
-### 1. Menjalankan Langsung dengan Python (Lokal)
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
-Akses dashboard di browser melalui: `http://localhost:8501`
-
-### 2. Menjalankan di Lingkungan Docker
-```bash
-docker build -t bigdata-dashboard .
-docker run -p 8501:8501 bigdata-dashboard
-```
-
----
-
-## Struktur Folder Repositori
+## Struktur repository
 
 ```text
 .
-├── .github/
-│   └── workflows/
-│       └── lint_check.yml       # Pemeriksaan otomatis GitHub Actions
-├── data/
-│   └── README.md                # Petunjuk pengunduhan dataset besar
-├── docs/
-│   └── architecture.md          # Dokumen Pitch & Arsitektur Data Product (Phase 1)
+├── app.py                     # Seluruh UI Streamlit dan Plotly
 ├── src/
-│   └── queries.py               # Modul kueri DuckDB dan transformasi Polars
-├── app.py                       # Skrip utama aplikasi Streamlit
-├── Dockerfile                   # Konfigurasi container
-├── identitas.md                 # Nama, NIM, dan akun GitHub anggota
-├── requirements.txt             # Daftar pustaka Python
-└── README.md                    # Laporan utama proyek tim
+│   ├── queries.py              # Query dan agregasi DuckDB
+│   ├── service.py              # Cache Streamlit dan facade backend
+│   ├── transform.py            # Transformasi Polars dan aturan anomali
+│   └── utils.py                # Filter, label, konfigurasi, dan pemuat data
+├── tests/test_queries.py       # Tes query dengan Parquet sintetis lokal
+├── data/README.md              # Petunjuk dataset
+├── docs/architecture.md        # Arsitektur sistem
+├── requirements.txt
+├── Dockerfile
+└── .dockerignore
 ```
 
----
+## Menjalankan lokal
 
-## Pernyataan Penggunaan AI (AI Disclosure Statement)
+Gunakan Python 3.10 atau lebih baru.
 
-Wajib diisi oleh seluruh kelompok:
-- **Apakah menggunakan AI (ChatGPT / Claude / GitHub Copilot / LLM lain)?** [Ya / Tidak]
-- **Jika Ya, sebutkan alat yang digunakan:** [Sebutkan alat]
-- **Komponen mana yang dibantu AI:** [Misal: saran kueri SQL window function, perbaikan CSS layout]
-- **Komitmen Tim:** Seluruh anggota tim memahami sepenuhnya kode yang diserahkan dan bertanggung jawab penuh atas integritas serta fungsionalitas aplikasi saat evaluasi/presentasi.
+```bash
+python -m venv .venv
+# Windows PowerShell:
+.venv\Scripts\Activate.ps1
+# macOS/Linux:
+# source .venv/bin/activate
+
+python -m pip install -r requirements.txt
+streamlit run app.py
+```
+
+Buka `http://localhost:8501`. Jika folder `data/` belum memiliki Parquet, aplikasi mengunduh data yang dipilih saat startup; unduhan semua bulan dapat memerlukan ruang disk dan jaringan yang besar. Untuk pengujian satu bulan di PowerShell:
+
+```powershell
+$env:ABD_MONTHS = "1"
+streamlit run app.py
+```
+
+Di macOS/Linux, gunakan `ABD_MONTHS=1 streamlit run app.py`. Bulan yang didukung adalah `1` sampai `12`, dipisahkan koma. Folder data dapat diubah dengan `ABD_DATA_DIR`; template sumber dapat diubah dengan `ABD_DATA_URL_TEMPLATE` yang memiliki placeholder `{month:02d}`.
+
+## Menjalankan tes
+
+Tes backend membuat data Parquet sintetis di direktori sementara; tes tidak memerlukan unduhan dataset asli.
+
+```bash
+python -m compileall -q app.py src tests scripts
+python -m pytest -q
+```
+
+## Menjalankan dengan Docker
+
+Image mengabaikan file Parquet lokal, jadi build tidak menyalin dataset besar. Kontainer akan mengunduh bulan terpilih ke `/app/data` ketika dijalankan.
+
+```bash
+docker build -t nyc-mobility-dashboard .
+docker run --rm -p 8501:8501 nyc-mobility-dashboard
+```
+
+Untuk membatasi pengambilan data:
+
+```bash
+docker run --rm -p 8501:8501 -e ABD_MONTHS=1,2 nyc-mobility-dashboard
+```
+
+Opsional, data persisten dapat dipasang ke `/app/data` sebagai volume. Pastikan volume memuat file untuk semua bulan yang diminta oleh `ABD_MONTHS`.
+
+## Deployment Hugging Face Spaces
+
+README ini memuat metadata Space untuk SDK Docker dengan port `8501`. Buat Space baru dengan **Docker SDK**, dorong repository, lalu atur `ABD_MONTHS` di pengaturan environment Space jika ingin membatasi cakupan file. Jika tidak diatur, aplikasi mengambil seluruh bulan tahun 2025; periksa kapasitas penyimpanan Space dan waktu unduh sebelum deployment. File Parquet tidak ikut masuk ke image karena `.dockerignore`.
+
+## Tim dan kontribusi
+
+Nama anggota tersedia di [identitas.md](identitas.md). Proposal [docs/architecture.md](docs/architecture.md) menjelaskan tanggung jawab umum arsitektur, backend, dan frontend, tetapi tidak menetapkan pemetaan tanggung jawab ke nama anggota; README ini tidak mengarang pembagian individu.
+
+## Pernyataan Penggunaan AI
+
+Pekerjaan audit dan implementasi pada repository ini dibantu **GitHub Copilot** untuk penelusuran kode, perbaikan backend dan dashboard, validasi, serta pembaruan dokumentasi. Sebelum pengumpulan, anggota tim perlu meninjau perubahan dan memastikan mereka memahami serta bertanggung jawab atas kode yang diserahkan.
