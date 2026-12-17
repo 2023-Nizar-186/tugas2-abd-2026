@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 ---
 title: NYC Mobility Analytics Dashboard
 emoji: 🚕
@@ -11,6 +12,9 @@ pinned: false
 # NYC Mobility Analytics Dashboard
 
 Dashboard interaktif untuk mengeksplorasi pola perjalanan, tarif, dan mobilitas zona dari **NYC Yellow Taxi Trip Records 2025**. Filter dan agregasi dijalankan di DuckDB; hasil ringkas diproses dengan Polars dan divisualisasikan menggunakan Plotly di Streamlit.
+=======
+# Tugas 2: Data Product — Dashboard Analitik Interaktif
+>>>>>>> upstream/main
 
 ## Tujuan
 
@@ -18,14 +22,25 @@ Membantu pengguna melihat pola waktu perjalanan, distribusi biaya dan jarak, zon
 
 ## Dataset
 
+<<<<<<< HEAD
 - Sumber: [NYC Taxi & Limousine Commission Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
 - Tahun dan tipe: Yellow Taxi Trip Records 2025, format Parquet bulanan.
 - Kolom yang digunakan mencakup waktu pickup/drop-off, zona pickup/drop-off, jarak, fare, total amount, payment type, dan rate code.
 - File Parquet tidak disimpan di Git. Bila tidak tersedia, aplikasi mengunduh file bulan yang dipilih dari sumber resmi TLC. Secara default aplikasi meminta Januari–Desember; `ABD_MONTHS` dapat membatasi bulan untuk pengujian atau deployment dengan ruang penyimpanan terbatas.
 - Aplikasi menganalisis file yang berhasil disediakan. Jumlah record dan rentang tanggal yang tampil di dashboard berasal dari file tersebut, bukan nilai yang ditetapkan di dokumentasi.
+=======
+| Parameter | Keterangan |
+|-----------|------------|
+| **Tipe Tugas** | Kelompok (2–3 Mahasiswa) |
+| **Diumumkan** | Pertemuan 8 (Phase 1); repositori dibagikan Pertemuan 9 |
+| **Platform Pengumpulan** | GitHub (fork dari [`UMM-GURU/tugas2-abd-2026`](https://github.com/UMM-GURU/tugas2-abd-2026)) & Streamlit Community Cloud |
+| **Bobot Penilaian** | 30% dari Nilai Akhir Mata Kuliah (Sub-CPMK 3 dan 4) |
+| **Deadline Final** | Minggu 14 |
+>>>>>>> upstream/main
 
 ## Teknologi dan arsitektur
 
+<<<<<<< HEAD
 ```text
 NYC TLC monthly Parquet files
         ↓
@@ -34,6 +49,51 @@ DuckDB: filter dan agregasi SQL di sisi backend
 Polars: moving average, label, fitur trip, dan transformasi heatmap
         ↓
 Streamlit service cache → Plotly charts, KPI, tabel, dan CSV
+=======
+## Jenis Data
+
+- Data **tabular** (CSV/Parquet), minimal >1 juta baris atau >500 MB, dengan kolom waktu dan kategori/wilayah.
+- Data **teks** (ulasan, tweet, berita) boleh, asalkan tiap baris punya metadata (waktu, kategori/wilayah) dan dihitung per dokumen.
+- Pemrosesan NLP (sentimen, topik, kata kunci) dilakukan **offline**; dashboard hanya membaca hasilnya dalam Parquet.
+- Korpus teks murni tanpa metadata **tidak diterima**.
+
+---
+
+## Tahapan Milestone Pengerjaan (Incremental Milestones)
+
+| Fase | Diberikan | Target Check-in | Deliverable Utama |
+|------|:---------:|:---------------:|-------------------|
+| **Phase 1: Pitch dan Architecture** | Pertemuan 8 | Pertemuan 10 | Pembentukan tim, fork repositori dan pengisian `identitas.md`, pengajuan proposal topik dan skema arsitektur data di `docs/architecture.md`. |
+| **Phase 2: Data Pipeline dan Query Engine** | Pertemuan 10 | Pertemuan 11 | Integrasi DuckDB/Polars backend, skrip ekstraksi data dan caching efisien siap dihubungkan ke Streamlit. |
+| **Phase 3: Streamlit UI dan Deploy** | Pertemuan 11 | Pertemuan 12 | Prototype dashboard live di Streamlit Community Cloud, CI hijau di GitHub Actions, pengujian interaktivitas widget dan chart Plotly. |
+| **Final Release dan Presentasi** | Pertemuan 12 | Minggu 14 | Final deployment production, video demo 3–5 menit, penyelesaian laporan `README.md`. Presentasi tim bergiliran mulai Minggu 12/13, selesai paling lambat Minggu 14. |
+
+---
+
+## Persiapan GitHub
+
+### 1. Fork Repositori Tugas (oleh satu anggota)
+
+Anggota yang berperan **Repo & Deploy Maintainer** melakukan fork repositori berikut ke akun GitHub-nya. Di repo milik akun pribadi, hanya pemilik yang bisa mengatur *Settings* (branch protection, GitHub Actions), jadi pemilik fork sebaiknya sekaligus Maintainer:
+
+https://github.com/UMM-GURU/tugas2-abd-2026
+
+1. Login ke GitHub dan buka repositori di atas.
+2. Klik tombol **Fork** di pojok kanan atas.
+3. Hasil fork akan berada di `https://github.com/USERNAME-MAINTAINER/tugas2-abd-2026`.
+
+### 2. Tambahkan Anggota Lain sebagai Collaborator
+
+Pada repositori hasil fork, buka **Settings → Collaborators → Add people**, lalu undang akun GitHub anggota lain. Setiap anggota wajib menerima undangan tersebut agar dapat melakukan push.
+
+### 3. Clone Repositori
+
+Setiap anggota melakukan clone repositori hasil fork milik ketua:
+
+```bash
+git clone https://github.com/USERNAME-MAINTAINER/tugas2-abd-2026.git
+cd tugas2-abd-2026
+>>>>>>> upstream/main
 ```
 
 DuckDB membaca kolom/record yang dibutuhkan dari Parquet, sedangkan Polars menerima hasil query yang ringkas atau cuplikan detail terbatas. Cache `st.cache_data` menyimpan hasil query; koneksi DuckDB dikelola sebagai resource. Aplikasi tidak memuat seluruh dataset ke Pandas. Lihat [docs/architecture.md](docs/architecture.md) untuk uraian aliran data.
@@ -51,11 +111,23 @@ Filter diterapkan pada query backend dan digunakan oleh KPI maupun seluruh tab.
 
 ### KPI
 
+<<<<<<< HEAD
 - **Total Trips** dan **Total Revenue** menghitung record yang lolos aturan validitas default.
 - **Average Fare** adalah rata-rata `total_amount`; **Average Distance** dalam mil.
 - **Peak Travel Period** adalah kombinasi hari ISO dan jam pickup dengan volume tertinggi.
 
 ### Tab
+=======
+Identitas lengkap (nama, NIM, akun GitHub, peran) dicantumkan di [`identitas.md`](identitas.md). Setiap anggota memegang **satu peran**, dan peran itulah dasar nilai perorangan (lihat [Penilaian](#penilaian)).
+
+| No | Nama | Peran | Wilayah Kerja Utama |
+|:--:|------|-------|---------------------|
+| 1 | [Nama Mahasiswa 1] | **Data Backend** | `src/`, `tests/`, `data/README.md`, dataset di HuggingFace Datasets |
+| 2 | [Nama Mahasiswa 2] | **Aplikasi Frontend** | `app.py`, `pages/` (jika ada), `.streamlit/config.toml` |
+| 3 | [Nama Mahasiswa 3] | **Repo & Deploy Maintainer** | `.github/`, `Dockerfile`, `requirements.txt`, `README.md`, pengaturan repo dan Streamlit Community Cloud |
+
+Kelompok 2 orang: salah satu anggota merangkap **Repo & Deploy Maintainer**.
+>>>>>>> upstream/main
 
 1. **Temporal Analysis** — tren harian, moving average 7 titik, perjalanan kumulatif, pola per jam, serta heatmap hari-jam.
 2. **Fare & Distribution** — distribusi total amount dan jarak, statistik kuantil dan pagar Tukey, ringkasan anomali serta contoh record yang dapat diunduh. Histogram hanya mencakup nilai non-negatif di bawah batas bin yang ditampilkan. Statistik deskriptif mencakup record cocok filter termasuk anomali.
@@ -64,6 +136,7 @@ Filter diterapkan pada query backend dan digunakan oleh KPI maupun seluruh tab.
 
 Aturan anomali mencakup total amount negatif, jarak nol dengan total positif, durasi negatif atau lebih dari 24 jam, jarak lebih dari 100 mil, dan total amount di atas USD 500. Satu record bisa cocok dengan beberapa aturan; karena itu jumlah per kategori tidak boleh dijumlahkan untuk memperoleh jumlah record unik.
 
+<<<<<<< HEAD
 ## Struktur repository
 
 ```text
@@ -80,11 +153,160 @@ Aturan anomali mencakup total amount negatif, jarak nol dengan total positif, du
 ├── requirements.txt
 ├── Dockerfile
 └── .dockerignore
+=======
+- **Live Dashboard (Streamlit Community Cloud):** `https://[nama-app].streamlit.app`
+- **Dataset Olahan (HuggingFace Datasets):** `https://huggingface.co/datasets/[username_hf]/[nama_dataset]`
+- **Video Demo (3–5 Menit):** `https://youtu.be/[video_id]` atau Google Drive Link
+
+---
+
+## Prasyarat dan Menjalankan Dashboard Secara Lokal
+
+### 1. Menjalankan Langsung dengan Python (Lokal)
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+Akses dashboard di browser melalui: `http://localhost:8501`
+
+### 2. Menjalankan di Lingkungan Docker (bukti reprodusibilitas)
+```bash
+docker build -t bigdata-dashboard .
+docker run -p 8501:8501 bigdata-dashboard
+```
+
+---
+
+## Deploy dan CI/CD
+
+Langkah lengkap ada di **[`docs/tutorial_deploy.md`](docs/tutorial_deploy.md)**. Ringkasnya:
+
+```text
+branch fitur ──PR──▶ GitHub Actions (lint + test) ──lolos + review──▶ merge ke main ──▶ Streamlit Community Cloud deploy otomatis
+                                                                                          │
+                                         dataset olahan (Parquet) di HuggingFace Datasets ┘  dibaca lewat hf://
+```
+
+Streamlit Community Cloud **tidak memakai Docker**: environment dibangun dari `requirements.txt` (dan `packages.txt` untuk paket sistem). `Dockerfile` tetap dipertahankan untuk menjalankan dashboard secara lokal dan dinilai sebagai bukti reprodusibilitas.
+
+---
+
+## Struktur Folder Repositori
+
+```text
+.
+├── .github/
+│   ├── scripts/
+│   │   └── bangunkan_app.py     # Membuka dashboard agar tidak tidur (dipakai jaga_app_aktif.yml)
+│   └── workflows/
+│       ├── lint_check.yml       # CI GitHub Actions: compile, lint, test
+│       └── jaga_app_aktif.yml   # Cron setiap 6 jam: jaga dashboard Streamlit tetap aktif
+├── data/
+│   └── README.md                # Petunjuk pengunduhan dataset besar
+├── docs/
+│   ├── architecture.md          # Dokumen Pitch & Arsitektur Data Product (Phase 1)
+│   └── tutorial_deploy.md       # Tutorial deploy & CI/CD (Phase 3)
+├── src/
+│   └── queries.py               # Modul kueri DuckDB dan transformasi Polars
+├── tests/
+│   └── test_queries.py          # Test otomatis (pytest), dijalankan CI
+├── app.py                       # Skrip utama aplikasi Streamlit
+├── Dockerfile                   # Container untuk menjalankan lokal (bukan untuk deploy)
+├── identitas.md                 # Nama, NIM, akun GitHub, dan peran anggota
+├── requirements.txt             # Daftar pustaka Python (juga dipakai Streamlit Community Cloud)
+└── README.md                    # Laporan utama proyek tim
+>>>>>>> upstream/main
 ```
 
 ## Menjalankan lokal
 
+<<<<<<< HEAD
 Gunakan Python 3.10 atau lebih baru.
+=======
+## Insight Utama
+
+Tuliskan minimal 5 temuan yang didukung data dari dashboard (satu butir per temuan, sebutkan angka/grafiknya).
+
+1. [Isi insight 1]
+
+---
+
+## Etika Data dan UU PDP
+
+Jelaskan apakah dataset memuat data pribadi (UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi), risiko yang mungkin muncul dari dashboard, dan cara tim melindunginya (misalnya anonimisasi, agregasi per wilayah, tidak menampilkan baris individu).
+
+[Isi pembahasan etika data]
+
+---
+
+## Penilaian
+
+Tugas 2 menghasilkan **dua nilai per mahasiswa**: **Sub-CPMK 3** (analitik skala besar, model, dan evaluasi) dan **Sub-CPMK 4** (data app, deployment, Docker, dan etika data). Setiap nilai dihitung dari tiga komponen:
+
+| Komponen | Bobot | Dinilai dari |
+|----------|:-----:|--------------|
+| **Produk tim** | 40% | Sama untuk semua anggota |
+| **Peran perorangan** | 50% | Rubrik sesuai peran di `identitas.md`, hanya dari commit dan PR milik sendiri |
+| **Pemahaman perorangan** | 10% | Tanya jawab saat presentasi tentang bagian yang dikerjakan sendiri |
+
+Setiap kriteria dimulai dari 100 dan dikurangi dengan alasan tertulis, seperti Tugas 1. Bobot di tabel berikut adalah bobot di dalam Sub-CPMK yang sama.
+
+### Produk Tim (40%)
+
+| Kriteria | Sub-CPMK | Bobot | Yang dinilai |
+|----------|:--------:|:-----:|--------------|
+| Skala data | 3 | 50% | Dataset > 1 juta baris atau > 500 MB, terverifikasi lewat tautan HF Datasets |
+| Relevansi & insight | 3 | 50% | `docs/architecture.md` terisi; minimal 5 butir di bagian **Insight Utama** |
+| Dashboard live & berfungsi | 4 | 40% | URL `*.streamlit.app` di README bisa dibuka; semua filter dan grafik berjalan saat demo |
+| Video demo & presentasi | 4 | 35% | Video 3–5 menit (tautan di README); presentasi tim runtut dan tepat waktu |
+| Etika data & UU PDP | 4 | 25% | Bagian **Etika Data dan UU PDP** di README: risiko data pribadi dan cara melindunginya |
+
+### Rubrik Peran (50%)
+
+Bukti diambil dari **commit dan pull request akun GitHub Anda sendiri**: baris yang Anda tulis (dilihat dengan `git blame`) di wilayah peran Anda. Pekerjaan anggota lain di wilayah peran Anda tidak dihitung untuk Anda; membantu peran lain boleh, tetapi tidak menggantikan pekerjaan di peran sendiri.
+
+**Data Backend** — wilayah: `src/`, `tests/`, `scripts/`, `notebooks/`, `data/README.md`
+
+| Kriteria | Sub-CPMK | Bobot | Yang dinilai |
+|----------|:--------:|:-----:|--------------|
+| Pipeline data skala besar | 3 | 40% | Skrip unduh dan pembersihan yang bisa dijalankan ulang; DuckDB/Polars (bukan Pandas); pemrosesan out-of-core; output Parquet; data besar tidak di-commit |
+| Analitik lanjutan & evaluasi model | 3 | 35% | Minimal satu analitik lanjutan (ML, NLP/sentimen, forecasting, clustering, atau deteksi anomali) dengan data latih/uji, metrik evaluasi (F1, RMSE, AUC, dll.), dan strategi hemat memori |
+| Kualitas data & test | 3 | 25% | Aturan validasi dan penanganan null/duplikat; minimal 3 test sendiri di `tests/` |
+| Query engine untuk dashboard | 4 | 60% | `src/queries.py` dipakai `app.py`: kueri berparameter (`?`), agregasi di DuckDB, data dibaca dari HF Datasets (`hf://`) |
+| Dokumentasi & publikasi data | 4 | 40% | `data/README.md` diisi sendiri; Parquet olahan dipublikasikan di HuggingFace Datasets |
+
+**Aplikasi Frontend** — wilayah: `app.py`, `pages/`, `.streamlit/config.toml`
+
+| Kriteria | Sub-CPMK | Bobot | Yang dinilai |
+|----------|:--------:|:-----:|--------------|
+| Analisis & narasi insight | 3 | 100% | Minimal 5 narasi insight di dashboard yang menjelaskan grafik dan hasil model |
+| Interaktivitas | 4 | 30% | Minimal 3 widget filter; hasil kosong ditangani dengan pesan, bukan error |
+| Visualisasi | 4 | 35% | Minimal 6 grafik Plotly/Altair, minimal 3 jenis, dengan judul dan label sumbu |
+| Performa & caching | 4 | 20% | `@st.cache_data`/`@st.cache_resource`; data mentah tidak dibaca langsung di aplikasi |
+| Tata letak & KPI | 4 | 15% | Kartu KPI (`st.metric`), tab/kolom, filter di sidebar |
+
+**Repo & Deploy Maintainer** — wilayah: `.github/`, `Dockerfile`, `requirements.txt`, `packages.txt`, `README.md`
+
+| Kriteria | Sub-CPMK | Bobot | Yang dinilai |
+|----------|:--------:|:-----:|--------------|
+| Reprodusibilitas & pengujian otomatis | 3 | 100% | `requirements.txt` dengan versi; CI menjalankan `pytest` dan hijau di `main`; README menjelaskan cara menjalankan |
+| Alur kerja Git & pull request | 4 | 35% | Branch protection + status check wajib di `main`; minimal 5 PR di-merge, mayoritas di-review anggota lain; pesan commit bermakna |
+| Deploy & Docker | 4 | 40% | Aplikasi live dari `main` di Streamlit Community Cloud; tidak ada token/rahasia di repo; `Dockerfile` menjalankan Streamlit |
+| Dokumentasi & rilis | 4 | 25% | README tanpa isian template, AI disclosure terisi, rilis/tag `v1.0` |
+
+Kelompok 2 orang: anggota yang merangkap Maintainer dinilai dengan rata-rata rubrik kedua perannya. Mahasiswa yang mengerjakan sendiri memegang ketiga peran.
+
+### Aturan Kontribusi
+
+- Anggota **tanpa commit sendiri** di wilayah perannya mendapat nilai peran 0.
+- Kerjakan bertahap: commit sendiri yang hanya tersebar di kurang dari 3 hari mengurangi nilai peran 10 poin.
+- Akun GitHub di `identitas.md` harus sama dengan akun yang dipakai untuk commit, karena kontribusi dihitung dari riwayat commit. Pastikan email commit terhubung ke akun GitHub (*Settings → Emails*).
+- Baris `identitas.md` yang belum diisi nama dan NIM mengurangi 10 poin di tiap Sub-CPMK.
+
+---
+
+## Pernyataan Penggunaan AI (AI Disclosure Statement)
+>>>>>>> upstream/main
 
 ```bash
 python -m venv .venv
