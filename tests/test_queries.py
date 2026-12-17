@@ -65,6 +65,7 @@ def raw(tmp_path_factory):
         part.write_parquet(data_dir / f"yellow_tripdata_2025-{month:02d}.parquet")
     mp = pytest.MonkeyPatch()
     mp.setenv("ABD_DATA_DIR", str(data_dir))
+    mp.setenv("ABD_MONTHS", "1,2")
     q.reset_connection()
     yield df
     q.reset_connection()
@@ -98,6 +99,13 @@ def test_anomaly_samples(raw):
     assert sample["is_anomaly"].all()
 
 
+def test_unique_anomaly_count_and_distance_histogram(raw):
+    flagged = flag_anomalies(raw)
+    assert q.anomaly_unique_count(ALL) == flagged["is_anomaly"].sum()
+    histogram = q.distance_histogram(ALL, bin_width=5, max_distance=100)
+    assert (histogram["bin_end"] - histogram["bin_start"]).unique().to_list() == [5.0]
+
+
 def test_clean_trips(raw):
     assert clean_trips(raw).height == raw.height - flag_anomalies(raw)["is_anomaly"].sum()
 
@@ -117,6 +125,13 @@ def test_empty_result_is_safe(raw):
     assert q.dow_hour_counts(f).is_empty()
     assert pivot_heatmap(q.dow_hour_counts(f)).shape == (7, 25)
     assert find_peak(q.dow_hour_counts(f)) is None
+    assert q.fare_histogram(f).is_empty()
+    assert q.distance_histogram(f).is_empty()
+    assert q.distribution_stats(f).row(0, named=True)["n"] == 0
+    assert q.anomaly_unique_count(f) == 0
+    assert q.top_zones(f, kind="pickup").is_empty()
+    assert q.top_routes(f).is_empty()
+    assert q.trip_details(f).is_empty()
 
 
 def test_daily_trend_window_functions(raw):
@@ -162,6 +177,9 @@ def test_trip_details(raw):
     d = q.trip_details(ALL, limit=25, order_by="total_amount", descending=True)
     assert d.height == 25 and d["total_amount"][0] == 900.0
     assert {"trip_duration_min", "payment_label", "avg_speed_mph"} <= set(d.columns)
+    csv_lines = d.write_csv().splitlines()
+    assert len(csv_lines) == d.height + 1
+    assert csv_lines[0].startswith("tpep_pickup_datetime,")
 
 
 def test_rejects_unsafe_input(raw):

@@ -12,12 +12,12 @@ MAX_DISTANCE_MILES = 100
 MAX_FARE_USD = 500
 MAX_DURATION_MIN = 24 * 60
 
-LBL_NEG_FARE = "Tarif negatif"
+LBL_NEG_FARE = "Total amount negatif"
 LBL_ZERO_DIST = "Jarak nol, tarif > 0"
 LBL_NEG_DUR = "Durasi negatif"
 LBL_LONG_DUR = f"Durasi > {MAX_DURATION_MIN // 60} jam"
 LBL_FAR = f"Jarak > {MAX_DISTANCE_MILES} mil"
-LBL_HIGH_FARE = f"Tarif > ${MAX_FARE_USD}"
+LBL_HIGH_FARE = f"Total amount > ${MAX_FARE_USD}"
 ANOMALY_LABELS = [LBL_NEG_FARE, LBL_ZERO_DIST, LBL_NEG_DUR, LBL_LONG_DUR, LBL_FAR, LBL_HIGH_FARE]
 
 
