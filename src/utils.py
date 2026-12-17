@@ -16,6 +16,7 @@ FILE_PATTERN = "yellow_tripdata_2025-*.parquet"
 DEFAULT_URL_TEMPLATE = (
     "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2025-{month:02d}.parquet"
 )
+DEFAULT_HF_DATASET = "Nizar-186/nyc-taxi-processed-2025"
 
 MIN_DATE = date(2025, 1, 1)
 MAX_DATE = date(2025, 12, 31)
@@ -121,6 +122,21 @@ def build_where(f: Filters) -> str:
 # ----------------------------------------------------------------------------
 def get_data_dir() -> Path:
     return Path(os.environ.get("ABD_DATA_DIR", str(PROJECT_ROOT / "data")))
+
+
+def hf_dataset_id() -> str:
+    """ID dataset Hugging Face (env ABD_HF_DATASET menimpa default)."""
+    return os.environ.get("ABD_HF_DATASET", DEFAULT_HF_DATASET).strip() or DEFAULT_HF_DATASET
+
+
+def hf_pattern() -> str:
+    """Pola glob Parquet publik di Hugging Face untuk dibaca DuckDB."""
+    return f"hf://datasets/{hf_dataset_id()}/*.parquet"
+
+
+def use_local_data() -> bool:
+    """True jika mode data lokal dipilih lewat ABD_DATA_DIR atau ABD_USE_LOCAL=1."""
+    return bool(os.environ.get("ABD_DATA_DIR")) or os.environ.get("ABD_USE_LOCAL") == "1"
 
 
 def glob_pattern() -> str:

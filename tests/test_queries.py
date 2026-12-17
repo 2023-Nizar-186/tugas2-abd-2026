@@ -73,7 +73,18 @@ def raw(tmp_path_factory):
 
 
 def test_overview(raw):
-    assert q.dataset_overview()["total_rows"] == raw.height
+    overview = q.dataset_overview()
+    assert overview["total_rows"] == raw.height
+    assert overview["min_pickup"] == raw["tpep_pickup_datetime"].min()
+    assert overview["max_pickup"] == raw["tpep_pickup_datetime"].max()
+
+
+def test_filter_options(raw):
+    options = q.filter_options()
+    assert options["payment_types"] == sorted(raw["payment_type"].drop_nulls().unique().to_list())
+    assert options["rate_codes"] == sorted(raw["RatecodeID"].drop_nulls().unique().to_list())
+    assert options["pickup_zones"] == sorted(raw["PULocationID"].drop_nulls().unique().to_list())
+    assert options["dropoff_zones"] == sorted(raw["DOLocationID"].drop_nulls().unique().to_list())
 
 
 def test_kpi_excludes_anomalies_by_default(raw):

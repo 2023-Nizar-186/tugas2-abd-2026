@@ -22,7 +22,14 @@ from src.transform import (
     flag_anomalies,
     moving_average,
 )
-from src.utils import Filters, build_where, ensure_data, zone_label
+from src.utils import (
+    Filters,
+    build_where,
+    ensure_data,
+    hf_pattern,
+    use_local_data,
+    zone_label,
+)
 
 _lock = threading.Lock()
 _con: duckdb.DuckDBPyConnection | None = None
@@ -49,21 +56,31 @@ ANY_ANOMALY = " OR ".join(f"({condition})" for condition in ANOMALY_RULES.values
 VALID_TRIP = f"NOT COALESCE({ANY_ANOMALY}, FALSE)"
 
 
+def _parquet_source() -> str:
+    """Return the SQL argument for read_parquet: local file list or HF pattern."""
+    if use_local_data():
+        files = ensure_data()
+        path_literals = []
+        for path in files:
+            escaped_path = path.resolve().as_posix().replace("'", "''")
+            path_literals.append(f"'{escaped_path}'")
+        return f"[{', '.join(path_literals)}]"
+    pattern = hf_pattern().replace("'", "''")
+    return f"'{pattern}'"
+
+
 def get_connection() -> duckdb.DuckDBPyConnection:
-    """Create one in-memory DuckDB connection over the available 2025 Parquet files."""
+    """Create one in-memory DuckDB connection over local or Hugging Face Parquet files."""
     global _con
     with _lock:
         if _con is None:
-            files = ensure_data()
-            path_literals = []
-            for path in files:
-                escaped_path = path.resolve().as_posix().replace("'", "''")
-                path_literals.append(f"'{escaped_path}'")
-            paths = ", ".join(path_literals)
+            source = _parquet_source()
             con = duckdb.connect(":memory:")
+            con.execute("SET enable_http_metadata_cache = true")
+            con.execute("SET parquet_metadata_cache = true")
             con.execute(
                 f"CREATE VIEW trips AS SELECT * FROM "
-                f"read_parquet([{paths}], union_by_name = true)"
+                f"read_parquet({source}, union_by_name = true)"
             )
             _con = con
         return _con
@@ -110,28 +127,56 @@ def _with_zone_label(df: pl.DataFrame, column: str, output: str) -> pl.DataFrame
 
 def dataset_overview() -> dict:
     """Return total row count and pickup timestamp bounds for the available files."""
-    return _run(
-        """SELECT COUNT(*) AS total_rows,
-                  MIN(tpep_pickup_datetime) AS min_pickup,
-                  MAX(tpep_pickup_datetime) AS max_pickup
-           FROM trips"""
+    row = _run(
+        f"""SELECT CAST(SUM(row_group_num_rows) AS BIGINT) AS total_rows,
+                   MIN(CAST(stats_min_value AS TIMESTAMP)) AS min_pickup,
+                   MAX(CAST(stats_max_value AS TIMESTAMP)) AS max_pickup
+            FROM parquet_metadata({_parquet_source()})
+            WHERE path_in_schema = 'tpep_pickup_datetime'"""
     ).row(0, named=True)
+    if row["total_rows"] is None:
+        return _run(
+            """SELECT COUNT(*) AS total_rows,
+                      MIN(tpep_pickup_datetime) AS min_pickup,
+                      MAX(tpep_pickup_datetime) AS max_pickup
+               FROM trips"""
+        ).row(0, named=True)
+    if row["min_pickup"] is None or row["max_pickup"] is None:
+        bounds = _run(
+            """SELECT MIN(tpep_pickup_datetime) AS min_pickup,
+                      MAX(tpep_pickup_datetime) AS max_pickup
+               FROM trips"""
+        ).row(0, named=True)
+        row.update(bounds)
+    return dict(row)
 
 
 def filter_options() -> dict:
     """Return available values for categorical and zone sidebar filters."""
+    values = _run(
+        """SELECT kind, value FROM (
+               SELECT CASE
+                          WHEN GROUPING(payment_type) = 0 THEN 'payment_types'
+                          WHEN GROUPING(RatecodeID) = 0 THEN 'rate_codes'
+                          WHEN GROUPING(PULocationID) = 0 THEN 'pickup_zones'
+                          ELSE 'dropoff_zones'
+                      END AS kind,
+                      CASE
+                          WHEN GROUPING(payment_type) = 0 THEN CAST(payment_type AS INTEGER)
+                          WHEN GROUPING(RatecodeID) = 0 THEN CAST(RatecodeID AS INTEGER)
+                          WHEN GROUPING(PULocationID) = 0 THEN CAST(PULocationID AS INTEGER)
+                          ELSE CAST(DOLocationID AS INTEGER)
+                      END AS value
+               FROM trips
+               GROUP BY GROUPING SETS (
+                   (payment_type), (RatecodeID), (PULocationID), (DOLocationID)
+               )
+           )
+           WHERE value IS NOT NULL"""
+    )
     options = {}
-    for key, column in (
-        ("payment_types", "payment_type"),
-        ("rate_codes", "RatecodeID"),
-        ("pickup_zones", "PULocationID"),
-        ("dropoff_zones", "DOLocationID"),
-    ):
-        values = _run(
-            f"SELECT DISTINCT CAST({column} AS INTEGER) AS value FROM trips "
-            f"WHERE {column} IS NOT NULL ORDER BY 1"
-        )
-        options[key] = values["value"].to_list()
+    for key in ("payment_types", "rate_codes", "pickup_zones", "dropoff_zones"):
+        options[key] = sorted(values.filter(pl.col("kind") == key)["value"].to_list())
     return options
 
 

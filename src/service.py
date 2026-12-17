@@ -32,6 +32,6 @@ trip_details = _cache(queries.trip_details)
 
 @st.cache_resource
 def warmup() -> bool:
-    """Buka koneksi DuckDB (dan unduh data bila perlu) sekali saja saat aplikasi mulai."""
+    """Buka koneksi DuckDB (HF atau data lokal) sekali saja saat aplikasi mulai."""
     queries.get_connection()
     return True
