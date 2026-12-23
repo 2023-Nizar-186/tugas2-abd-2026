@@ -92,7 +92,7 @@ Identitas lengkap (nama, NIM, akun GitHub) dicantumkan di [`identitas.md`](ident
 
 ## Tautan Produk Data
 
-- **Live Dashboard (HuggingFace Spaces):** `https://huggingface.co/spaces/[username_hf]/[nama_app]`
+- **Live Dashboard (HuggingFace Spaces):** `https://nyc-mobility-analytics-2025.streamlit.app/`
 - **Video Demo (3–5 Menit):** `https://youtu.be/[video_id]` atau Google Drive Link
 
 ---
