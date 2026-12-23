@@ -18,6 +18,7 @@ from src.transform import (
     pivot_heatmap,
 )
 from src.utils import Filters
+from src.zones import zone_label
 
 ALL = Filters("2025-01-01", "2025-12-31")
 JAN = Filters("2025-01-01", "2025-01-31")
@@ -201,7 +202,7 @@ def test_heatmap_and_peak(raw):
 def test_top_zones_and_routes(raw):
     z = q.top_zones(ALL, "pickup", n=5)
     assert z.height == 5 and z["trips"].is_sorted(descending=True)
-    assert z["zone"][0] == f"Zone {z['zone_id'][0]}"
+    assert z["zone"][0] == zone_label(z["zone_id"][0])
     assert q.top_zones(ALL, "dropoff", n=None).height <= 20
     r = q.top_routes(ALL, n=3)
     assert r.height == 3 and "→" in r["route"][0]

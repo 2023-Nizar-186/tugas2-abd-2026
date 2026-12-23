@@ -283,6 +283,19 @@ st.markdown(
 st.sidebar.title("Filter Analisis")
 st.sidebar.caption("Filter diterapkan di DuckDB sebelum data diringkas.")
 
+# Seed widget state once so Streamlit does not receive both a widget default
+# and an explicit Session State value on the same run.
+_filter_defaults = {
+    "filter_start_date": MIN_DATE,
+    "filter_end_date": MAX_DATE,
+    "filter_pickup_zones": [],
+    "filter_dropoff_zones": [],
+    "filter_payment_types": [],
+    "filter_rate_codes": [],
+}
+for _key, _default in _filter_defaults.items():
+    st.session_state.setdefault(_key, _default)
+
 if st.sidebar.button("Reset filter", width="stretch"):
     st.session_state["filter_start_date"] = MIN_DATE
     st.session_state["filter_end_date"] = MAX_DATE
@@ -294,14 +307,12 @@ if st.sidebar.button("Reset filter", width="stretch"):
 
 start_date = st.sidebar.date_input(
     "Tanggal mulai",
-    value=MIN_DATE,
     min_value=MIN_DATE,
     max_value=MAX_DATE,
     key="filter_start_date",
 )
 end_date = st.sidebar.date_input(
     "Tanggal akhir",
-    value=MAX_DATE,
     min_value=MIN_DATE,
     max_value=MAX_DATE,
     key="filter_end_date",
