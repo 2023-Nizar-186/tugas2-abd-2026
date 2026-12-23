@@ -1,13 +1,7 @@
-"""Transformasi Polars: fitur perjalanan, label, deteksi anomali, dan moving average."""
-
 from __future__ import annotations
-
 import polars as pl
-
 from src.utils import PAYMENT_LABELS, RATECODE_LABELS
 
-# Ambang anomali. Dipakai bersama oleh src/queries.py (SQL) dan flag_anomalies (Polars)
-# agar kedua sisi selalu konsisten.
 MAX_DISTANCE_MILES = 100
 MAX_FARE_USD = 500
 MAX_DURATION_MIN = 24 * 60
@@ -22,11 +16,6 @@ ANOMALY_LABELS = [LBL_NEG_FARE, LBL_ZERO_DIST, LBL_NEG_DUR, LBL_LONG_DUR, LBL_FA
 
 
 def add_trip_columns(df: pl.DataFrame) -> pl.DataFrame:
-    """Tambah durasi (menit), fitur waktu, kecepatan rata-rata, dan label payment/rate code.
-
-    Kolom baru: trip_duration_min, pickup_hour, pickup_dow (1=Senin..7=Minggu),
-    pickup_month, avg_speed_mph (jika ada trip_distance), payment_label, rate_code_label.
-    """
     out = df.with_columns(
         (
             (pl.col("tpep_dropoff_datetime") - pl.col("tpep_pickup_datetime")).dt.total_seconds()
@@ -58,10 +47,6 @@ def add_trip_columns(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def flag_anomalies(df: pl.DataFrame) -> pl.DataFrame:
-    """Tandai perjalanan tidak wajar: kolom `anomaly_reason` (teks) dan `is_anomaly` (bool).
-
-    Butuh kolom total_amount dan trip_distance. Durasi dihitung otomatis bila belum ada.
-    """
     if "trip_duration_min" not in df.columns:
         df = add_trip_columns(df)
 
@@ -82,12 +67,10 @@ def flag_anomalies(df: pl.DataFrame) -> pl.DataFrame:
 def moving_average(
     df: pl.DataFrame, value_col: str, window: int, out_col: str = "moving_avg"
 ) -> pl.DataFrame:
-    """Rata-rata bergerak sederhana. `window - 1` baris pertama bernilai null."""
     return df.with_columns(pl.col(value_col).rolling_mean(window_size=window).alias(out_col))
 
 
 def clean_trips(df: pl.DataFrame) -> pl.DataFrame:
-    """Buang baris tanpa kolom kunci dan baris anomali. Mengembalikan kolom aslinya saja."""
     key_cols = [
         "tpep_pickup_datetime",
         "tpep_dropoff_datetime",
@@ -99,10 +82,6 @@ def clean_trips(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def pivot_heatmap(counts: pl.DataFrame, values: str = "trips") -> pl.DataFrame:
-    """Ubah hasil `queries.dow_hour_counts` (long) menjadi matriks 7 hari x 24 jam (wide).
-
-    Kolom hasil: pickup_dow (1=Senin..7=Minggu), lalu "0".."23". Sel kosong diisi 0.
-    """
     hour_cols = [str(h) for h in range(24)]
     if counts.is_empty():
         return pl.DataFrame(
@@ -121,7 +100,6 @@ def pivot_heatmap(counts: pl.DataFrame, values: str = "trips") -> pl.DataFrame:
 
 
 def find_peak(counts: pl.DataFrame) -> tuple[int, int] | None:
-    """Kombinasi (hari 1..7, jam 0..23) dengan trips tertinggi. Untuk utils.format_peak."""
     if counts.is_empty():
         return None
     row = counts.sort("trips", descending=True).row(0, named=True)

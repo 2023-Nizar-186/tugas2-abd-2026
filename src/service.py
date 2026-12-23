@@ -1,13 +1,5 @@
-"""Lapisan caching Streamlit di atas src/queries.py.
-
-app.py cukup memanggil `from src import service` lalu `service.kpi_summary(filters)`, dst.
-Filters adalah NamedTuple berisi str/tuple, sehingga bisa di-hash sebagai kunci cache.
-"""
-
 from __future__ import annotations
-
 import streamlit as st
-
 from src import queries
 
 _cache = st.cache_data(
@@ -37,6 +29,5 @@ trip_details = _cache(queries.trip_details)
 
 @st.cache_resource
 def warmup() -> bool:
-    """Buka koneksi DuckDB (HF atau data lokal) sekali saja saat aplikasi mulai."""
     queries.get_connection()
     return True
