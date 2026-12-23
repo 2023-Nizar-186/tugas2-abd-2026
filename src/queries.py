@@ -25,9 +25,11 @@ from src.utils import (
     build_where,
     ensure_data,
     hf_pattern,
+    payment_label,
+    ratecode_label,
     use_local_data,
-    zone_label,
 )
+from src.zones import ZONE_LOOKUP_PATH, zone_label
 
 _lock = threading.Lock()
 _con: duckdb.DuckDBPyConnection | None = None
@@ -66,27 +68,6 @@ def _parquet_source() -> str:
     pattern = hf_pattern().replace("'", "''")
     return f"'{pattern}'"
 
-GRAINS = ("hour", "day", "week", "month")
-ZONE_COLUMNS = {"pickup": "PULocationID", "dropoff": "DOLocationID"}
-METRIC_COLUMNS = ("total_amount", "trip_distance", "fare_amount", "tip_amount")
-DETAIL_ORDER_COLUMNS = (
-    "tpep_pickup_datetime",
-    "trip_distance",
-    "fare_amount",
-    "total_amount",
-)
-DURATION_MIN = "date_diff('second', tpep_pickup_datetime, tpep_dropoff_datetime) / 60.0"
-ANOMALY_RULES = {
-    LBL_NEG_FARE: "total_amount < 0",
-    LBL_ZERO_DIST: "(trip_distance = 0 AND total_amount > 0)",
-    LBL_NEG_DUR: f"{DURATION_MIN} < 0",
-    LBL_LONG_DUR: f"{DURATION_MIN} > {MAX_DURATION_MIN}",
-    LBL_FAR: f"trip_distance > {MAX_DISTANCE_MILES}",
-    LBL_HIGH_FARE: f"total_amount > {MAX_FARE_USD}",
-}
-ANY_ANOMALY = " OR ".join(f"({condition})" for condition in ANOMALY_RULES.values())
-VALID_TRIP = f"NOT COALESCE({ANY_ANOMALY}, FALSE)"
-
 
 def get_connection() -> duckdb.DuckDBPyConnection:
     global _con, _precomputed_anomaly
@@ -100,6 +81,19 @@ def get_connection() -> duckdb.DuckDBPyConnection:
                 f"CREATE VIEW trips AS SELECT * FROM "
                 f"read_parquet({source}, union_by_name = true)"
             )
+            if ZONE_LOOKUP_PATH.is_file():
+                zone_path = ZONE_LOOKUP_PATH.resolve().as_posix().replace("'", "''")
+                con.execute(
+                    "CREATE VIEW taxi_zones AS "
+                    f"SELECT * FROM read_csv_auto('{zone_path}', header = true)"
+                )
+            else:
+                con.execute(
+                    "CREATE VIEW taxi_zones AS SELECT "
+                    "CAST(NULL AS INTEGER) AS LocationID, "
+                    "'Unknown' AS Borough, 'Unknown zone' AS Zone, "
+                    "'Unknown' AS service_zone WHERE FALSE"
+                )
             _con = con
             _precomputed_anomaly = None
         return _con
@@ -217,6 +211,22 @@ def filter_options() -> dict:
     return options
 
 
+def filter_option_labels() -> dict:
+    """Versi filter yang siap ditampilkan: label bisnis tetap menyimpan ID."""
+    options = filter_options()
+    return {
+        **options,
+        "payment_type_labels": {
+            int(code): payment_label(int(code))
+            for code in options["payment_types"]
+        },
+        "rate_code_labels": {
+            int(code): ratecode_label(int(code))
+            for code in options["rate_codes"]
+        },
+    }
+
+
 def kpi_summary(filters: Filters, valid_only: bool = True) -> dict:
     row = _run(
         f"""SELECT COUNT(*) AS total_trips,
@@ -225,7 +235,28 @@ def kpi_summary(filters: Filters, valid_only: bool = True) -> dict:
                    SUM(total_amount) AS total_revenue
             FROM trips WHERE {_where(filters, valid_only)}"""
     ).row(0, named=True)
-    return {key: value if value is not None else 0 for key, value in row.items()}
+    result = {key: value if value is not None else 0 for key, value in row.items()}
+    result["avg_total_payment"] = result["avg_fare"]
+    result["avg_distance_miles"] = result["avg_distance"]
+    return result
+
+
+def mobility_summary(filters: Filters) -> dict:
+    """Ringkasan bisnis tunggal untuk KPI, kualitas data, dan konteks hasil."""
+    all_kpi = kpi_summary(filters, valid_only=False)
+    clean_kpi = kpi_summary(filters, valid_only=True)
+    anomalous = anomaly_unique_count(filters)
+    total = int(all_kpi["total_trips"])
+    clean = int(clean_kpi["total_trips"])
+    return {
+        **clean_kpi,
+        "all_trips": total,
+        "normal_trips": clean,
+        "anomalous_trips": anomalous,
+        "anomaly_rate": anomalous / total * 100 if total else 0.0,
+        "valid_only": True,
+        "excluded_anomalies": max(total - clean, 0),
+    }
 
 
 def kpi_and_peak(filters: Filters, valid_only: bool = True) -> tuple[dict, pl.DataFrame]:
@@ -412,8 +443,12 @@ def anomaly_samples(filters: Filters, limit: int = 200) -> pl.DataFrame:
     limit = _positive_limit(limit, "limit", 10_000)
     sample = _run(
         f"""SELECT tpep_pickup_datetime, tpep_dropoff_datetime, PULocationID, DOLocationID,
+                   pu.Zone AS pickup_zone, pu.Borough AS pickup_borough,
+                   dz.Zone AS dropoff_zone, dz.Borough AS dropoff_borough,
                    trip_distance, fare_amount, total_amount, payment_type, RatecodeID
             FROM trips
+            LEFT JOIN taxi_zones pu ON pu.LocationID = PULocationID
+            LEFT JOIN taxi_zones dz ON dz.LocationID = DOLocationID
             WHERE {build_where(filters)} AND {_anomaly_condition()}
             ORDER BY abs(total_amount) DESC NULLS LAST
             LIMIT {limit}"""
@@ -433,15 +468,26 @@ def top_zones(
     if n is not None:
         limit_clause = f"LIMIT {_positive_limit(n, 'n', 265)}"
     zones = _run(
-        f"""SELECT {column} AS zone_id,
+        f"""WITH grouped AS (
+                SELECT {column} AS zone_id,
                    COUNT(*) AS trips,
                    AVG(total_amount) AS avg_fare,
                    AVG(trip_distance) AS avg_distance,
                    SUM(total_amount) AS revenue
-            FROM trips WHERE {_where(filters, valid_only)} AND {column} IS NOT NULL
-            GROUP BY 1 ORDER BY trips DESC {limit_clause}"""
+                FROM trips WHERE {_where(filters, valid_only)} AND {column} IS NOT NULL
+                GROUP BY 1
+             ), totals AS (SELECT SUM(trips) AS total_trips FROM grouped)
+             SELECT g.*, g.trips * 100.0 / NULLIF(t.total_trips, 0) AS share_of_selection,
+                    COALESCE(z.Zone, 'Zone ' || CAST(g.zone_id AS VARCHAR)) AS zone_name,
+                    COALESCE(z.Borough, 'Unknown') AS borough,
+                    COALESCE(z.service_zone, 'Unknown') AS service_zone,
+                    COALESCE(z.Zone, 'Zone ' || CAST(g.zone_id AS VARCHAR)) ||
+                        ' (' || COALESCE(z.Borough, 'Unknown') || ')' AS zone
+             FROM grouped g CROSS JOIN totals t
+             LEFT JOIN taxi_zones z ON z.LocationID = g.zone_id
+             ORDER BY trips DESC {limit_clause}"""
     )
-    return _with_zone_label(zones, "zone_id", "zone")
+    return zones
 
 
 def top_routes(
@@ -449,19 +495,33 @@ def top_routes(
 ) -> pl.DataFrame:
     limit = _positive_limit(n, "n", 10_000)
     routes = _run(
-        f"""SELECT PULocationID AS pu_zone_id, DOLocationID AS do_zone_id,
+        f"""WITH grouped AS (
+                SELECT PULocationID AS pu_zone_id, DOLocationID AS do_zone_id,
                    COUNT(*) AS trips,
                    AVG(total_amount) AS avg_fare,
                    AVG(trip_distance) AS avg_distance
-            FROM trips
-            WHERE {_where(filters, valid_only)}
-              AND PULocationID IS NOT NULL AND DOLocationID IS NOT NULL
-            GROUP BY 1, 2 ORDER BY trips DESC LIMIT {limit}"""
+                FROM trips
+                WHERE {_where(filters, valid_only)}
+                  AND PULocationID IS NOT NULL AND DOLocationID IS NOT NULL
+                GROUP BY 1, 2
+             ), totals AS (SELECT SUM(trips) AS total_trips FROM grouped)
+             SELECT g.*, g.trips * 100.0 / NULLIF(t.total_trips, 0) AS share_of_selection,
+                    COALESCE(p.Zone, 'Zone ' || CAST(g.pu_zone_id AS VARCHAR)) AS pickup_zone,
+                    COALESCE(p.Borough, 'Unknown') AS pickup_borough,
+                    COALESCE(d.Zone, 'Zone ' || CAST(g.do_zone_id AS VARCHAR)) AS dropoff_zone,
+                    COALESCE(d.Borough, 'Unknown') AS dropoff_borough
+             FROM grouped g CROSS JOIN totals t
+             LEFT JOIN taxi_zones p ON p.LocationID = g.pu_zone_id
+             LEFT JOIN taxi_zones d ON d.LocationID = g.do_zone_id
+             ORDER BY trips DESC LIMIT {limit}"""
     )
     labels = [
-        f"{zone_label(int(pickup))} → {zone_label(int(dropoff))}"
-        for pickup, dropoff in zip(
-            routes["pu_zone_id"].to_list(), routes["do_zone_id"].to_list()
+        f"{pickup} ({pickup_borough}) → {dropoff} ({dropoff_borough})"
+        for pickup, pickup_borough, dropoff, dropoff_borough in zip(
+            routes["pickup_zone"].to_list(),
+            routes["pickup_borough"].to_list(),
+            routes["dropoff_zone"].to_list(),
+            routes["dropoff_borough"].to_list(),
         )
     ]
     return routes.with_columns(pl.Series("route", labels, dtype=pl.String))
@@ -478,10 +538,17 @@ def trip_details(
     row_limit = _positive_limit(limit, "limit", 100_000)
     direction = "DESC" if descending else "ASC"
     details = _run(
-        f"""SELECT tpep_pickup_datetime, tpep_dropoff_datetime, PULocationID, DOLocationID,
-                   passenger_count, trip_distance, RatecodeID, payment_type,
-                   fare_amount, tip_amount, total_amount
-            FROM trips WHERE {_where(filters, valid_only)}
+        f"""SELECT trips.tpep_pickup_datetime, trips.tpep_dropoff_datetime,
+                   trips.PULocationID, trips.DOLocationID,
+                   pu.Zone AS pickup_zone, pu.Borough AS pickup_borough,
+                   dz.Zone AS dropoff_zone, dz.Borough AS dropoff_borough,
+                   trips.passenger_count, trips.trip_distance, trips.RatecodeID,
+                   trips.payment_type, trips.fare_amount, trips.tip_amount,
+                   trips.total_amount
+             FROM trips
+             LEFT JOIN taxi_zones pu ON pu.LocationID = trips.PULocationID
+             LEFT JOIN taxi_zones dz ON dz.LocationID = trips.DOLocationID
+             WHERE {_where(filters, valid_only)}
             ORDER BY {order_by} {direction} LIMIT {row_limit}"""
     )
     return add_trip_columns(details)

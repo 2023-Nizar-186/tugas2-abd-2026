@@ -21,6 +21,8 @@ data/processed/
 *.xlsx
 .tmp
 !data/README.md
+!data/taxi_zone_lookup.csv
+!data/taxi_zones.geojson
 
 # Rahasia (token HF, API key): isi lewat Secrets di Streamlit Community Cloud, jangan di-commit
 .env

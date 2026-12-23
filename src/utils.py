@@ -41,6 +41,26 @@ RATECODE_LABELS = {
     99: "Null/Unknown",
 }
 
+PAYMENT_LABELS_ID = {
+    0: "Perjalanan tarif fleksibel",
+    1: "Kartu kredit",
+    2: "Tunai",
+    3: "Tanpa biaya",
+    4: "Sengketa pembayaran",
+    5: "Tidak diketahui",
+    6: "Perjalanan dibatalkan",
+}
+
+RATECODE_LABELS_ID = {
+    1: "Tarif standar",
+    2: "JFK",
+    3: "Newark",
+    4: "Nassau / Westchester",
+    5: "Tarif kesepakatan",
+    6: "Perjalanan grup",
+    99: "Tidak diketahui",
+}
+
 DOW_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 TRIP_COLUMNS = [
@@ -76,16 +96,42 @@ class Filters(NamedTuple):
     rate_codes: tuple = ()
 
 
-def zone_label(zone_id: int) -> str:
-    return f"Zone {zone_id}"
+VALID_PAYMENT_TYPES = frozenset(PAYMENT_LABELS)
+VALID_RATE_CODES = frozenset(RATECODE_LABELS)
+
+
+def validate_filters(f: Filters) -> Filters:
+    """Validasi filter sebelum nilainya masuk ke SQL."""
+    try:
+        start = date.fromisoformat(f.start)
+        end = date.fromisoformat(f.end)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Tanggal filter harus berformat YYYY-MM-DD") from exc
+    if start > end:
+        raise ValueError("Tanggal mulai tidak boleh setelah tanggal akhir")
+
+    for name, values, allowed in (
+        ("pickup_zones", f.pickup_zones, set(ZONE_IDS)),
+        ("dropoff_zones", f.dropoff_zones, set(ZONE_IDS)),
+        ("payment_types", f.payment_types, VALID_PAYMENT_TYPES),
+        ("rate_codes", f.rate_codes, VALID_RATE_CODES),
+    ):
+        for value in values:
+            try:
+                numeric = int(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{name} berisi nilai non-numerik: {value!r}") from exc
+            if numeric not in allowed:
+                raise ValueError(f"{name} berisi nilai di luar daftar yang didukung: {value!r}")
+    return f
 
 
 def payment_label(code: int) -> str:
-    return f"{code} - {PAYMENT_LABELS.get(code, 'Other')}"
+    return f"{code} - {PAYMENT_LABELS_ID.get(code, 'Tidak diketahui')}"
 
 
 def ratecode_label(code: int) -> str:
-    return f"{code} - {RATECODE_LABELS.get(code, 'Other')}"
+    return f"{code} - {RATECODE_LABELS_ID.get(code, 'Tidak diketahui')}"
 
 
 def _in_clause(column: str, values: tuple) -> str:
@@ -94,6 +140,7 @@ def _in_clause(column: str, values: tuple) -> str:
 
 
 def build_where(f: Filters) -> str:
+    validate_filters(f)
     start = date.fromisoformat(f.start)
     end_exclusive = date.fromisoformat(f.end) + timedelta(days=1)
     conditions = [
@@ -200,11 +247,11 @@ def add_trip_columns(df: pl.DataFrame) -> pl.DataFrame:
         .alias("trip_duration_min"),
         pl.col("payment_type")
         .cast(pl.Int64, strict=False)
-        .replace_strict(PAYMENT_LABELS, default="Other", return_dtype=pl.String)
+        .replace_strict(PAYMENT_LABELS_ID, default="Tidak diketahui", return_dtype=pl.String)
         .alias("payment_label"),
         pl.col("RatecodeID")
         .cast(pl.Int64, strict=False)
-        .replace_strict(RATECODE_LABELS, default="Other", return_dtype=pl.String)
+        .replace_strict(RATECODE_LABELS_ID, default="Tidak diketahui", return_dtype=pl.String)
         .alias("rate_code_label"),
     )
 
