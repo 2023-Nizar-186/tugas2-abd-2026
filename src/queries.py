@@ -1,5 +1,3 @@
-"""DuckDB queries for the NYC Mobility Analytics dashboard."""
-
 from __future__ import annotations
 
 import math
@@ -58,7 +56,6 @@ VALID_TRIP = f"NOT COALESCE({ANY_ANOMALY}, FALSE)"
 
 
 def _parquet_source() -> str:
-    """Return the SQL argument for read_parquet: local file list or HF pattern."""
     if use_local_data():
         files = ensure_data()
         path_literals = []
@@ -71,7 +68,6 @@ def _parquet_source() -> str:
 
 
 def get_connection() -> duckdb.DuckDBPyConnection:
-    """Create one in-memory DuckDB connection over local or Hugging Face Parquet files."""
     global _con, _precomputed_anomaly
     with _lock:
         if _con is None:
@@ -89,7 +85,6 @@ def get_connection() -> duckdb.DuckDBPyConnection:
 
 
 def reset_connection() -> None:
-    """Close the connection; primarily used by tests that switch data directories."""
     global _con, _precomputed_anomaly
     with _lock:
         if _con is not None:
@@ -149,7 +144,6 @@ def _with_zone_label(df: pl.DataFrame, column: str, output: str) -> pl.DataFrame
 
 
 def dataset_overview() -> dict:
-    """Return total row count and pickup timestamp bounds for the available files."""
     row = _run(
         f"""SELECT CAST(SUM(row_group_num_rows) AS BIGINT) AS total_rows,
                    MIN(CAST(stats_min_value AS TIMESTAMP)) AS min_pickup,
@@ -175,7 +169,6 @@ def dataset_overview() -> dict:
 
 
 def filter_options() -> dict:
-    """Return available values for categorical and zone sidebar filters."""
     values = _run(
         """SELECT kind, value FROM (
                SELECT CASE
@@ -204,7 +197,6 @@ def filter_options() -> dict:
 
 
 def kpi_summary(filters: Filters, valid_only: bool = True) -> dict:
-    """Return trip count, mean total amount, mean distance, and total revenue."""
     row = _run(
         f"""SELECT COUNT(*) AS total_trips,
                    AVG(total_amount) AS avg_fare,
@@ -216,7 +208,6 @@ def kpi_summary(filters: Filters, valid_only: bool = True) -> dict:
 
 
 def kpi_and_peak(filters: Filters, valid_only: bool = True) -> tuple[dict, pl.DataFrame]:
-    """Return KPI summary and weekday/hour counts from a single filtered scan."""
     rows = _run(
         f"""WITH base AS (
                 SELECT isodow(tpep_pickup_datetime) AS pickup_dow,
@@ -253,7 +244,6 @@ def kpi_and_peak(filters: Filters, valid_only: bool = True) -> tuple[dict, pl.Da
 def trips_by_period(
     filters: Filters, grain: str = "day", valid_only: bool = True
 ) -> pl.DataFrame:
-    """Aggregate trip counts and revenue by an approved time grain."""
     _check(grain, GRAINS, "grain")
     return _run(
         f"""SELECT date_trunc('{grain}', tpep_pickup_datetime) AS period,
@@ -269,7 +259,6 @@ def trips_by_period(
 def daily_trend(
     filters: Filters, window: int = 7, valid_only: bool = True
 ) -> pl.DataFrame:
-    """Return daily counts, cumulative trips, and trip/fare moving averages."""
     window = int(window)
     if window < 1:
         raise ValueError("window harus >= 1")
@@ -293,7 +282,6 @@ def daily_trend(
 
 
 def hourly_pattern(filters: Filters, valid_only: bool = True) -> pl.DataFrame:
-    """Aggregate activity by pickup hour."""
     return _run(
         f"""SELECT hour(tpep_pickup_datetime) AS pickup_hour,
                    COUNT(*) AS trips,
@@ -305,7 +293,6 @@ def hourly_pattern(filters: Filters, valid_only: bool = True) -> pl.DataFrame:
 
 
 def dow_hour_counts(filters: Filters, valid_only: bool = True) -> pl.DataFrame:
-    """Count trips by ISO weekday (Monday=1) and pickup hour."""
     return _run(
         f"""SELECT isodow(tpep_pickup_datetime) AS pickup_dow,
                    hour(tpep_pickup_datetime) AS pickup_hour,
@@ -342,7 +329,6 @@ def fare_histogram(
     max_fare: float = 100,
     valid_only: bool = True,
 ) -> pl.DataFrame:
-    """Return fare-bin counts for total trip amount within [0, max_fare)."""
     return _histogram(filters, "total_amount", bin_width, max_fare, valid_only)
 
 
@@ -352,14 +338,12 @@ def distance_histogram(
     max_distance: float = 60,
     valid_only: bool = True,
 ) -> pl.DataFrame:
-    """Return distance-bin counts within [0, max_distance) miles."""
     return _histogram(filters, "trip_distance", bin_width, max_distance, valid_only)
 
 
 def distribution_stats(
     filters: Filters, column: str = "total_amount", valid_only: bool = False
 ) -> pl.DataFrame:
-    """Return approximate quantiles, descriptive statistics, and Tukey fences."""
     _check(column, METRIC_COLUMNS, "column")
     stats = _run(
         f"""SELECT COUNT({column}) AS n,
@@ -385,7 +369,6 @@ def distribution_stats(
 
 
 def anomaly_summary(filters: Filters) -> pl.DataFrame:
-    """Return per-rule anomaly counts; one trip can match several rules."""
     columns = ", ".join(
         f'COUNT(*) FILTER (WHERE {condition}) AS "{label}"'
         for label, condition in ANOMALY_RULES.items()
@@ -397,7 +380,6 @@ def anomaly_summary(filters: Filters) -> pl.DataFrame:
 
 
 def anomaly_unique_count(filters: Filters) -> int:
-    """Count records matching at least one anomaly rule, without double-counting."""
     row = _run(
         f"""SELECT COUNT(*) AS unique_anomalies FROM trips
             WHERE {build_where(filters)} AND {_anomaly_condition()}"""
@@ -406,7 +388,6 @@ def anomaly_unique_count(filters: Filters) -> int:
 
 
 def anomaly_samples(filters: Filters, limit: int = 200) -> pl.DataFrame:
-    """Return a bounded sample of anomalous trips with all matching reasons."""
     limit = _positive_limit(limit, "limit", 10_000)
     sample = _run(
         f"""SELECT tpep_pickup_datetime, tpep_dropoff_datetime, PULocationID, DOLocationID,
@@ -425,7 +406,6 @@ def top_zones(
     n: int | None = 15,
     valid_only: bool = True,
 ) -> pl.DataFrame:
-    """Return busiest pickup or drop-off zones."""
     _check(kind, ZONE_COLUMNS, "kind")
     column = ZONE_COLUMNS[kind]
     limit_clause = ""
@@ -446,7 +426,6 @@ def top_zones(
 def top_routes(
     filters: Filters, n: int = 15, valid_only: bool = True
 ) -> pl.DataFrame:
-    """Return busiest pickup-to-dropoff zone pairs."""
     limit = _positive_limit(n, "n", 10_000)
     routes = _run(
         f"""SELECT PULocationID AS pu_zone_id, DOLocationID AS do_zone_id,
@@ -474,7 +453,6 @@ def trip_details(
     descending: bool = False,
     valid_only: bool = False,
 ) -> pl.DataFrame:
-    """Return a bounded detail sample enriched with duration and category labels."""
     _check(order_by, DETAIL_ORDER_COLUMNS, "order_by")
     row_limit = _positive_limit(limit, "limit", 100_000)
     direction = "DESC" if descending else "ASC"

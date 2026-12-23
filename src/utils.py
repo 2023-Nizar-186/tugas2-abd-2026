@@ -1,5 +1,3 @@
-"""Utilitas: konstanta, label resmi NYC TLC, filter -> SQL, pemuat data, transformasi Polars."""
-
 from __future__ import annotations
 
 import os
@@ -45,7 +43,6 @@ RATECODE_LABELS = {
 
 DOW_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-# Nama kolom PERSIS sesuai skema dataset.
 TRIP_COLUMNS = [
     "VendorID",
     "tpep_pickup_datetime",
@@ -71,10 +68,8 @@ TRIP_COLUMNS = [
 
 
 class Filters(NamedTuple):
-    """Filter dashboard. Tuple kosong = semua nilai (tanpa filter)."""
-
-    start: str  # ISO date, inklusif
-    end: str  # ISO date, inklusif
+    start: str  
+    end: str  
     pickup_zones: tuple = ()
     dropoff_zones: tuple = ()
     payment_types: tuple = ()
@@ -99,7 +94,6 @@ def _in_clause(column: str, values: tuple) -> str:
 
 
 def build_where(f: Filters) -> str:
-    """Bangun klausa WHERE dari filter (semua nilai divalidasi sebagai date/int)."""
     start = date.fromisoformat(f.start)
     end_exclusive = date.fromisoformat(f.end) + timedelta(days=1)
     conditions = [
@@ -163,13 +157,6 @@ def _download_file(url: str, dest: Path) -> None:
 
 
 def ensure_data() -> list[Path]:
-    """Pakai file Parquet lokal jika ada; jika tidak, unduh otomatis dari NYC TLC.
-
-    Env opsional:
-      ABD_DATA_DIR           folder data (default: <proyek>/data)
-      ABD_MONTHS             contoh "1,2,3" -> hanya unduh bulan tsb (hemat disk/RAM di cloud)
-      ABD_DATA_URL_TEMPLATE  template URL berisi {month:02d}
-    """
     data_dir = get_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
 
