@@ -547,7 +547,12 @@ filters = Filters(
 
 try:
     with st.spinner("Loading key metrics from Hugging Face..."):
-        kpi, temporal_counts = service.kpi_and_peak(filters)
+        # Backend service exposes KPI summary and hourly pattern separately.
+        # The peak period is derived from the weekday/hour counts.
+        kpi = service.kpi_summary(filters)
+        # find_peak membutuhkan agregasi per hari-dalam-minggu dan jam,
+        # bukan agregasi per jam saja. Gunakan dow_hour_counts dari service.
+        temporal_counts = service.dow_hour_counts(filters)
         peak = find_peak(temporal_counts)
 except Exception as exc:
     st.error(f"Could not load key metrics: {exc}")
