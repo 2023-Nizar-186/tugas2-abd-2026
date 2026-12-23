@@ -38,6 +38,20 @@ FEATURE_COLUMNS = [
     "is_anomaly",
 ]
 
+REQUIRED_COLUMNS = {
+    "tpep_pickup_datetime",
+    "tpep_dropoff_datetime",
+    "passenger_count",
+    "trip_distance",
+    "RatecodeID",
+    "PULocationID",
+    "DOLocationID",
+    "payment_type",
+    "fare_amount",
+    "tip_amount",
+    "total_amount",
+}
+
 
 def parse_months(raw: str | None) -> list[int] | None:
     if raw is None or not raw.strip():
@@ -68,7 +82,12 @@ def process_file(src: Path, dst: Path, force: bool) -> tuple[int, int, bool] | N
     ):
         return None
 
-    in_rows = pq.ParquetFile(src).metadata.num_rows
+    parquet = pq.ParquetFile(src)
+    input_columns = set(parquet.schema.names)
+    missing = sorted(REQUIRED_COLUMNS - input_columns)
+    if missing:
+        raise RuntimeError(f"{src.name}: kolom wajib hilang: {missing}")
+    in_rows = parquet.metadata.num_rows
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".part")
     tmp.unlink(missing_ok=True)

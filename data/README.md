@@ -2,11 +2,9 @@
 
 Folder ini digunakan untuk menempatkan dataset yang dipakai dalam **NYC Mobility Analytics Dashboard** (NYC Yellow Taxi Trip Records 2025).
 
-> **PENTING:** Jangan pernah melakukan `git commit` atau `git push` file dataset besar (>100MB) langsung ke repository GitHub! File data besar (`*.parquet`, `*.csv`, dan folder `data/processed/`) sudah diabaikan melalui `.gitignore`. Yang di-commit hanya dokumentasi ini.
+> **PENTING:** Jangan pernah melakukan `git commit` atau `git push` file dataset besar (>100MB) langsung ke repository GitHub! File data besar (`*.parquet` dan folder `data/processed/`) sudah diabaikan melalui `.gitignore`. Lookup zona kecil adalah pengecualian karena dibutuhkan backend.
 
 ---
-
-> **Data teks:** boleh jika setiap baris memiliki kolom waktu dan kategori/wilayah. Hasil NLP disimpan sebagai kolom baru dalam Parquet (lihat README utama, bagian Jenis Data).
 
 ## Informasi Dataset Kelompok
 
@@ -39,6 +37,20 @@ Folder ini digunakan untuk menempatkan dataset yang dipakai dalam **NYC Mobility
 
 ### 1. Unduh Data Mentah Secara Otomatis
 
+Cara utama yang dapat dijalankan ulang:
+
+```bash
+python scripts/unduh_data.py
+```
+
+Untuk sebagian bulan:
+
+```bash
+python scripts/unduh_data.py --months 1,2,3
+```
+
+Skrip melewati file Parquet yang sudah valid, mengunduh melalui file `.part`, dan memvalidasi Parquet sebelum file dipindahkan menjadi file final. Jika unduhan gagal, skrip keluar dengan kode non-zero.
+
 Repositori sudah menyediakan downloader di `src/utils.py` (`ensure_data()`). Jalankan dari root repositori:
 
 ```bash
@@ -67,9 +79,19 @@ for month in $(seq -w 1 12); do
 done
 ```
 
-### 2. Jalankan Preprocessing
+### 2. Jalankan Preprocessing (pipeline utama)
 
 Preprocessing membentuk fitur turunan dan flag anomali menggunakan Polars, lalu menulis Parquet baru dengan kompresi Zstd ke `data/processed/`. Jumlah baris output diverifikasi sama dengan input sebelum file final ditulis.
+
+`scripts/preprocess.py` adalah pipeline utama karena menghasilkan fitur lengkap, memeriksa kolom wajib, mempertahankan jumlah baris, dan aman dijalankan ulang. `scripts/build_dataset.py` tetap tersedia sebagai utilitas DuckDB untuk kebutuhan validasi atau pembuatan ulang flag `is_anomaly` saja.
+
+Untuk mengikuti Langkah 9a, gunakan entry point pipeline berikut:
+
+```bash
+python src/pipeline.py
+```
+
+Pipeline akan membaca `data/yellow_tripdata_2025-*.parquet` dan menghasilkan file terproses di `data/processed/`. Menjalankannya lagi akan melewati output yang masih lebih baru daripada input, sehingga tidak menumpuk duplikat.
 
 ```bash
 python scripts/preprocess.py
@@ -122,6 +144,10 @@ File Parquet di kedua folder sudah tercakup oleh aturan `.gitignore` (`*.parquet
 
 - **Mode lokal (data mentah):** arahkan `ABD_DATA_DIR` ke `data`. Pada mode ini dashboard menghitung anomali langsung dengan aturan SQL karena kolom `is_anomaly` belum tersedia. Secara default (tanpa `ABD_DATA_DIR`), dashboard memakai Hugging Face.
 
+Lookup `taxi_zone_lookup.csv` adalah referensi resmi TLC yang dipakai backend untuk menerjemahkan `LocationID` menjadi nama zona, borough, dan service zone. File kecil ini boleh disimpan di repository; file Parquet tetap tidak boleh di-commit.
+
+`taxi_zones.geojson` berisi polygon Taxi Zone resmi yang digunakan untuk peta aktivitas zona di dashboard.
+
 ---
 
 ## Skema Struktur Kolom Data
@@ -137,11 +163,11 @@ Tipe data mengikuti schema aktual file Parquet (Polars/DuckDB).
 | `tpep_dropoff_datetime` | Datetime | Tanggal dan waktu pengantaran penumpang |
 | `passenger_count` | Int64 | Jumlah penumpang yang diinput pengemudi (dapat kosong) |
 | `trip_distance` | Float64 | Jarak tempuh perjalanan dalam mil |
-| `RatecodeID` | Int64 | Kode tarif akhir perjalanan (1 = Standard Rate, 2 = JFK, 3 = Newark, 4 = Nassau/Westchester, 5 = Negotiated Fare, 6 = Group Ride, 99 = Null/Unknown) |
+| `RatecodeID` | Int64 | Kode tarif akhir perjalanan (1 = Tarif standar, 2 = JFK, 3 = Newark, 4 = Nassau/Westchester, 5 = Tarif kesepakatan, 6 = Perjalanan grup, 99 = Tidak diketahui) |
 | `store_and_fwd_flag` | String | Penanda data disimpan sementara sebelum dikirim ke pusat data (`Y` = ya, `N` = tidak) |
 | `PULocationID` | Int32 | ID zona TLC (1–265) lokasi penjemputan; bukan koordinat |
 | `DOLocationID` | Int32 | ID zona TLC (1–265) lokasi tujuan; bukan koordinat |
-| `payment_type` | Int64 | Kode metode pembayaran (0 = Flex Fare Trip, 1 = Credit Card, 2 = Cash, 3 = No Charge, 4 = Dispute, 5 = Unknown, 6 = Voided Trip) |
+| `payment_type` | Int64 | Kode metode pembayaran (0 = Perjalanan tarif fleksibel, 1 = Kartu kredit, 2 = Tunai, 3 = Tanpa biaya, 4 = Sengketa pembayaran, 5 = Tidak diketahui, 6 = Perjalanan dibatalkan) |
 | `fare_amount` | Float64 | Tarif dasar perjalanan (USD) |
 | `extra` | Float64 | Biaya tambahan perjalanan, misalnya tarif malam atau permintaan khusus (USD) |
 | `mta_tax` | Float64 | Pajak MTA yang dikenakan pada perjalanan (USD) |
@@ -161,8 +187,8 @@ Tipe data mengikuti schema aktual file Parquet (Polars/DuckDB).
 | `pickup_hour` | Int8 | Jam penjemputan (0–23) |
 | `pickup_dow` | Int8 | Hari penjemputan (1 = Senin, 2 = Selasa, ..., 7 = Minggu) |
 | `pickup_month` | Int8 | Bulan penjemputan (1–12) |
-| `payment_label` | String | Label jenis pembayaran hasil pemetaan `payment_type` (contoh: 1 → `Credit Card`; kode tak dikenal → `Other`) |
-| `rate_code_label` | String | Label kode tarif hasil pemetaan `RatecodeID` (contoh: 1 → `Standard Rate`; kode tak dikenal → `Other`) |
+| `payment_label` | String | Label Bahasa Indonesia hasil pemetaan `payment_type` (contoh: 1 → `Kartu kredit`; kode tak dikenal → `Tidak diketahui`) |
+| `rate_code_label` | String | Label Bahasa Indonesia hasil pemetaan `RatecodeID` (contoh: 1 → `Tarif standar`; kode tak dikenal → `Tidak diketahui`) |
 | `avg_speed_mph` | Float64 | Kecepatan rata-rata dalam mil per jam: `trip_distance / (trip_duration_min / 60)`; bernilai null jika durasi ≤ 0 |
 | `anomaly_reason` | String | Alasan aturan anomali yang terpenuhi, dipisahkan koma; kosong jika perjalanan tidak anomali. Satu perjalanan dapat memenuhi beberapa aturan sekaligus |
 | `is_anomaly` | Boolean | `True` jika perjalanan memenuhi minimal satu aturan anomali, `False` jika normal |

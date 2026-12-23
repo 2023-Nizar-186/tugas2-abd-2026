@@ -1,6 +1,6 @@
 from __future__ import annotations
 import polars as pl
-from src.utils import PAYMENT_LABELS, RATECODE_LABELS
+from src.utils import PAYMENT_LABELS_ID, RATECODE_LABELS_ID
 
 MAX_DISTANCE_MILES = 100
 MAX_FARE_USD = 500
@@ -28,14 +28,14 @@ def add_trip_columns(df: pl.DataFrame) -> pl.DataFrame:
         pl.col("tpep_pickup_datetime").dt.month().alias("pickup_month"),
         pl.col("payment_type")
         .cast(pl.Int64, strict=False)
-        .replace_strict(PAYMENT_LABELS, default="Other", return_dtype=pl.String)
+        .replace_strict(PAYMENT_LABELS_ID, default="Tidak diketahui", return_dtype=pl.String)
         .alias("payment_label"),
         pl.col("RatecodeID")
         .cast(pl.Int64, strict=False)
-        .replace_strict(RATECODE_LABELS, default="Other", return_dtype=pl.String)
+        .replace_strict(RATECODE_LABELS_ID, default="Tidak diketahui", return_dtype=pl.String)
         .alias("rate_code_label"),
     )
-    if "trip_distance" in out.columns:
+    if "trip_distance" in out.collect_schema().names():
         out = out.with_columns(
             pl.when(pl.col("trip_duration_min") > 0)
             .then(pl.col("trip_distance") / (pl.col("trip_duration_min") / 60.0))
@@ -47,7 +47,7 @@ def add_trip_columns(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def flag_anomalies(df: pl.DataFrame) -> pl.DataFrame:
-    if "trip_duration_min" not in df.columns:
+    if "trip_duration_min" not in df.collect_schema().names():
         df = add_trip_columns(df)
 
     rules = {

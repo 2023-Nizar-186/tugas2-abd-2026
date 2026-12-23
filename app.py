@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 
 import pandas as pd
@@ -9,29 +10,37 @@ import polars as pl
 import streamlit as st
 
 from src import service
+from src.insights import (
+    build_insights,
+    describe_quality,
+    format_duration,
+    kpi_deltas,
+    miles_to_km,
+    previous_period,
+)
 from src.transform import find_peak, pivot_heatmap
+from src.zones import ZONE_GEOJSON_PATH, zone_label
 from src.utils import (
     MAX_DATE,
     MIN_DATE,
-    PAYMENT_LABELS,
-    RATECODE_LABELS,
     Filters,
     fmt_int,
     fmt_money,
     format_peak,
 )
 
+
 TAXI_YELLOW = "#F5C518"
-TAXI_GOLD = "#D4A017"
+TAXI_GOLD = "#A16207"
 TAXI_ASPHALT = "#111827"
 TAXI_SLATE = "#374151"
 TAXI_MUTED = "#6B7280"
 TAXI_RED = "#B91C1C"
 TAXI_SCALE = [
-    [0.0, "#FFF8D6"],
-    [0.35, "#FDE047"],
-    [0.7, "#F5C518"],
-    [1.0, "#92400E"],
+    [0.0, "#FFF1A8"],
+    [0.35, "#F5C518"],
+    [0.7, "#D97706"],
+    [1.0, "#7C2D12"],
 ]
 ANOMALY_SCALE = [
     [0.0, "#FFF7ED"],
@@ -40,7 +49,7 @@ ANOMALY_SCALE = [
 ]
 
 st.set_page_config(
-    page_title="NYC Mobility Analytics Dashboard",
+    page_title="Dashboard Mobilitas Taksi New York",
     page_icon=":material/local_taxi:",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -116,10 +125,17 @@ st.markdown(
         border-radius: 14px; padding: 16px 18px; box-shadow: 0 6px 18px rgba(17, 24, 39, .05);
     }
     div[data-testid="stMetricLabel"] {
-        color: var(--taxi-muted); font-weight: 700; text-transform: uppercase;
+        color: #374151 !important; font-weight: 700; text-transform: uppercase;
         letter-spacing: .06em; font-size: .72rem;
     }
-    div[data-testid="stMetricValue"] { color: var(--taxi-asphalt); font-size: 1.5rem; font-weight: 800; }
+    div[data-testid="stMetricLabel"] p,
+    div[data-testid="stMetricLabel"] > div,
+    div[data-testid="stMetricLabel"] * {
+        color: #374151 !important;
+        opacity: 1 !important;
+    }
+    div[data-testid="stMetricValue"] { color: var(--taxi-asphalt) !important; font-size: 1.5rem; font-weight: 800; }
+    .stApp [data-testid="stCaptionContainer"] { color: #4B5563 !important; }
     div[data-testid="stButtonGroup"] button[kind="segmented_control"] {
         background: var(--taxi-surface) !important; color: var(--taxi-slate) !important;
         border-color: var(--taxi-border) !important; font-weight: 650;
@@ -153,21 +169,21 @@ st.markdown(
 )
 
 st.markdown(
-    '<span class="taxi-badge">NYC Yellow Taxi · 2025 TLC Trip Records</span>',
+    '<span class="taxi-badge">Taksi Kuning NYC · Data Perjalanan TLC 2025</span>',
     unsafe_allow_html=True,
 )
-st.title("NYC Mobility Analytics Dashboard")
+st.title("Dashboard Mobilitas Taksi New York")
 st.markdown(
-    '<p class="taxi-subtitle">Explore travel demand, fares, and taxi-zone mobility '
-    "from the NYC Yellow Taxi Trip Records.</p>",
+    '<p class="taxi-subtitle">Pahami pola perjalanan, waktu ramai, biaya, dan '
+    "zona mobilitas taksi kuning New York selama 2025.</p>",
     unsafe_allow_html=True,
 )
 
 
-@st.cache_resource(show_spinner="Connecting to the 2025 taxi dataset...")
+@st.cache_resource(show_spinner="Menghubungkan ke dataset taksi 2025...")
 def initialize_dashboard() -> tuple[dict, dict]:
     service.warmup()
-    return service.dataset_overview(), service.filter_options()
+    return service.dataset_overview(), service.filter_option_labels()
 
 
 def _as_date(value: date | datetime | None, fallback: date) -> date:
@@ -180,10 +196,34 @@ def _to_pandas(frame: pl.DataFrame) -> pd.DataFrame:
     return frame.to_pandas()
 
 
+@st.cache_data
+def _load_zone_geojson() -> dict:
+    with ZONE_GEOJSON_PATH.open("r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def _money(value: object) -> str:
     if value is None or pd.isna(value):
         return "—"
     return fmt_money(float(value))
+
+
+def _compact_money(value: object) -> str:
+    if value is None or pd.isna(value):
+        return "-"
+    amount = float(value)
+    if abs(amount) >= 1_000_000_000:
+        return f"${amount / 1_000_000_000:.2f} Miliar"
+    if abs(amount) >= 1_000_000:
+        return f"${amount / 1_000_000:.2f} Juta"
+    if abs(amount) >= 1_000:
+        return f"${amount / 1_000:.1f} Ribu"
+    return _money(amount)
+
+
+def _format_peak_id(dow: int, hour: int) -> str:
+    days = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+    return f"{days[int(dow) - 1]} {int(hour):02d}:00-{(int(hour) + 1) % 24:02d}:00"
 
 
 def _number(value: object, suffix: str = "") -> str:
@@ -193,7 +233,7 @@ def _number(value: object, suffix: str = "") -> str:
 
 
 def _show_empty() -> None:
-    st.info("No trips match the current filters. Adjust the sidebar filters to continue.")
+    st.info("Tidak ada perjalanan yang cocok dengan filter ini. Coba ubah filter di sisi kiri.")
 
 
 def _style_figure(fig, height: int | None = None):
@@ -207,8 +247,14 @@ def _style_figure(fig, height: int | None = None):
         title_xanchor="left",
         margin={"l": 12, "r": 12, "t": 58, "b": 12},
         hoverlabel={"bgcolor": TAXI_ASPHALT, "font": {"color": "#F8FAFC"}},
-        xaxis={"gridcolor": "#ECE4D0", "linecolor": "#D9CFB6", "zerolinecolor": "#E7DFC6"},
-        yaxis={"gridcolor": "#ECE4D0", "linecolor": "#D9CFB6", "zerolinecolor": "#E7DFC6"},
+        xaxis={
+            "gridcolor": "#D6C8A5", "linecolor": "#A78B55", "zerolinecolor": "#C7B98B",
+            "title_font": {"color": TAXI_SLATE}, "tickfont": {"color": TAXI_SLATE},
+        },
+        yaxis={
+            "gridcolor": "#D6C8A5", "linecolor": "#A78B55", "zerolinecolor": "#C7B98B",
+            "title_font": {"color": TAXI_SLATE}, "tickfont": {"color": TAXI_SLATE},
+        },
         legend={"font": {"color": TAXI_SLATE}, "bgcolor": "rgba(0,0,0,0)"},
     )
     if height is not None:
@@ -219,29 +265,27 @@ def _style_figure(fig, height: int | None = None):
 try:
     overview, options = initialize_dashboard()
 except Exception as exc:
-    st.error(f"Could not initialize the taxi dataset: {exc}")
+    st.error(f"Dataset taksi tidak dapat dimuat: {exc}")
     st.stop()
 
-data_min = _as_date(overview["min_pickup"], MIN_DATE)
-data_max = _as_date(overview["max_pickup"], MAX_DATE)
-if data_max < data_min:
-    data_min, data_max = MIN_DATE, MAX_DATE
+data_min = MIN_DATE
+data_max = MAX_DATE
 
 st.markdown(
     f'<div class="taxi-meta">'
-    f'<span>Pickup period: <strong>{data_min:%b %d, %Y} – {data_max:%b %d, %Y}</strong></span>'
-    f'<span><strong>{fmt_int(overview["total_rows"])}</strong> source records</span>'
-    f'<span>Source: <strong>NYC TLC Yellow Taxi 2025</strong></span>'
+    f'<span>Periode analisis: <strong>{data_min:%d %b %Y} – {data_max:%d %b %Y}</strong></span>'
+    f'<span><strong>{fmt_int(overview["total_rows"])}</strong> catatan sumber</span>'
+    f'<span>Sumber: <strong>NYC TLC Yellow Taxi 2025</strong></span>'
     f'</div>',
     unsafe_allow_html=True,
 )
 
-st.sidebar.title("Dashboard Filters")
-st.sidebar.caption("Filters are applied in DuckDB before results reach the charts.")
+st.sidebar.title("Filter Analisis")
+st.sidebar.caption("Filter diterapkan di DuckDB sebelum data diringkas.")
 
-if st.sidebar.button("Reset filters", width="stretch"):
-    st.session_state["filter_start_date"] = data_min
-    st.session_state["filter_end_date"] = data_max
+if st.sidebar.button("Reset filter", width="stretch"):
+    st.session_state["filter_start_date"] = MIN_DATE
+    st.session_state["filter_end_date"] = MAX_DATE
     st.session_state["filter_pickup_zones"] = []
     st.session_state["filter_dropoff_zones"] = []
     st.session_state["filter_payment_types"] = []
@@ -249,45 +293,45 @@ if st.sidebar.button("Reset filters", width="stretch"):
     st.rerun()
 
 start_date = st.sidebar.date_input(
-    "Start date",
-    value=data_min,
-    min_value=data_min,
-    max_value=data_max,
+    "Tanggal mulai",
+    value=MIN_DATE,
+    min_value=MIN_DATE,
+    max_value=MAX_DATE,
     key="filter_start_date",
 )
 end_date = st.sidebar.date_input(
-    "End date",
-    value=data_max,
-    min_value=data_min,
-    max_value=data_max,
+    "Tanggal akhir",
+    value=MAX_DATE,
+    min_value=MIN_DATE,
+    max_value=MAX_DATE,
     key="filter_end_date",
 )
 if start_date > end_date:
-    st.sidebar.error("Start date must be on or before end date.")
+    st.sidebar.error("Tanggal mulai harus sebelum atau sama dengan tanggal akhir.")
     st.stop()
 
 pickup_zones = st.sidebar.multiselect(
-    "Pickup zone",
+    "Zona penjemputan",
     options=options["pickup_zones"],
-    format_func=lambda value: f"Zone {value}",
+    format_func=zone_label,
     key="filter_pickup_zones",
 )
 dropoff_zones = st.sidebar.multiselect(
-    "Drop-off zone",
+    "Zona tujuan",
     options=options["dropoff_zones"],
-    format_func=lambda value: f"Zone {value}",
+    format_func=zone_label,
     key="filter_dropoff_zones",
 )
 payment_types = st.sidebar.multiselect(
-    "Payment type",
+    "Metode pembayaran",
     options=options["payment_types"],
-    format_func=lambda value: PAYMENT_LABELS.get(value, "Other"),
+    format_func=lambda value: options["payment_type_labels"].get(value, "Tidak diketahui"),
     key="filter_payment_types",
 )
 rate_codes = st.sidebar.multiselect(
-    "Rate code",
+    "Jenis tarif",
     options=options["rate_codes"],
-    format_func=lambda value: RATECODE_LABELS.get(value, "Other"),
+    format_func=lambda value: options["rate_code_labels"].get(value, "Tidak diketahui"),
     key="filter_rate_codes",
 )
 
@@ -301,44 +345,76 @@ filters = Filters(
 )
 
 try:
-    with st.spinner("Loading key metrics from Hugging Face..."):
+    with st.spinner("Memuat ringkasan perjalanan..."):
         kpi, temporal_counts = service.kpi_and_peak(filters)
+        summary = service.mobility_summary(filters)
         peak = find_peak(temporal_counts)
 except Exception as exc:
-    st.error(f"Could not load key metrics: {exc}")
+    st.error(f"Ringkasan perjalanan tidak dapat dimuat: {exc}")
     st.stop()
 
-st.subheader("Key Performance Indicators")
-metric_cols = st.columns(5)
-metric_cols[0].metric("Total Trips", fmt_int(kpi["total_trips"]))
-metric_cols[1].metric("Average Fare", _money(kpi["avg_fare"]))
-metric_cols[2].metric("Average Distance", _number(kpi["avg_distance"], " mi"))
-metric_cols[3].metric("Total Revenue", _money(kpi["total_revenue"]))
-metric_cols[4].metric("Peak Travel Period", format_peak(*peak) if peak else "—")
+st.subheader("Ringkasan Perjalanan")
+metric_cols = st.columns([1, 1, 1, 1.15, 1.05])
+metric_cols[0].metric("Perjalanan normal", fmt_int(summary["normal_trips"]))
+metric_cols[1].metric("Rata-rata bayar", _money(summary["avg_total_payment"]))
+metric_cols[2].metric("Jarak rata-rata", _number(summary["avg_distance_miles"], " mil"))
+metric_cols[3].metric("Total pembayaran", _compact_money(summary["total_revenue"]))
+metric_cols[4].metric("Jam ramai", _format_peak_id(*peak) if peak else "-")
+
+st.caption(
+    f"{fmt_int(summary['anomalous_trips'])} perjalanan ({summary['anomaly_rate']:.2f}%) "
+    "ditandai memiliki data tidak wajar dan tidak digunakan dalam KPI."
+)
+
+try:
+    comparison_period = previous_period(filters)
+    if date.fromisoformat(comparison_period.start) >= MIN_DATE:
+        comparison_kpi = service.kpi_summary(comparison_period)
+        deltas = kpi_deltas(summary, comparison_kpi)
+        st.caption(
+            "Perubahan dari periode sebelumnya: "
+            f"perjalanan {deltas['total_trips']:+.1f}%, "
+            f"rata-rata pembayaran {deltas['avg_fare']:+.1f}%."
+        )
+except (ValueError, TypeError, ZeroDivisionError):
+    pass
 
 if not kpi["total_trips"]:
     _show_empty()
 
 active_view = st.segmented_control(
-    "Analysis view",
+    "Pilih tampilan analisis",
     options=[
-        "Temporal Analysis",
-        "Fare & Distribution",
-        "Spatial Mobility",
-        "Trip Details",
+        "Pola waktu",
+        "Biaya & jarak",
+        "Zona & rute",
+        "Detail perjalanan",
     ],
-    default="Temporal Analysis",
+    default="Pola waktu",
     label_visibility="collapsed",
     key="analysis_view",
 )
 if not active_view:
-    active_view = "Temporal Analysis"
+    active_view = "Pola waktu"
 
-if active_view == "Temporal Analysis":
-    st.subheader("Temporal Analysis")
-    st.caption("Trip volume by date, hour, and weekday. All summaries use the active filters.")
+if active_view == "Pola waktu":
+    st.subheader("Kapan perjalanan paling ramai?")
+    st.caption("Jumlah perjalanan berdasarkan tanggal, jam, dan hari dengan filter aktif.")
 
-    daily = service.daily_trend(filters)
+    grain_labels = {"Harian": "day", "Mingguan": "week", "Bulanan": "month"}
+    selected_grain = st.selectbox("Kelompokkan perjalanan", list(grain_labels), index=0)
+    grain = grain_labels[selected_grain]
+    if grain == "day":
+        daily = service.daily_trend(filters)
+        trend_label = "7 hari"
+    else:
+        daily = service.trips_by_period(filters, grain=grain)
+        if not daily.is_empty():
+            daily = daily.rename({"period": "day"}).with_columns(
+                pl.col("trips").cum_sum().alias("cum_trips"),
+                pl.col("trips").rolling_mean(window_size=3).alias("trips_ma"),
+            )
+        trend_label = "3 periode"
     if daily.is_empty():
         _show_empty()
     else:
@@ -348,28 +424,28 @@ if active_view == "Temporal Analysis":
             go.Scatter(
                 x=daily_pd["day"],
                 y=daily_pd["trips"],
-                name="Daily trips",
+                name="Perjalanan harian",
                 mode="lines",
                 line={"color": TAXI_ASPHALT, "width": 2.2},
                 fill="tozeroy",
                 fillcolor="rgba(245, 197, 24, .22)",
-                hovertemplate="%{x|%b %d, %Y}<br>Trips: %{y:,.0f}<extra></extra>",
+                hovertemplate="%{x|%b %d, %Y}<br>Perjalanan: %{y:,.0f}<extra></extra>",
             )
         )
         daily_fig.add_trace(
             go.Scatter(
                 x=daily_pd["day"],
                 y=daily_pd["trips_ma"],
-                name="7-day moving average",
+                name="Rata-rata bergerak 7 hari",
                 mode="lines",
                 line={"color": TAXI_RED, "width": 2.5},
-                hovertemplate="7-day average: %{y:,.1f}<extra></extra>",
+                hovertemplate="Rata-rata 7 hari: %{y:,.1f}<extra></extra>",
             )
         )
         daily_fig.update_layout(
-            title="Daily Trips and 7-Day Moving Average",
-            xaxis_title="Pickup date",
-            yaxis_title="Trips",
+            title=f"Perjalanan {selected_grain.lower()} dan rata-rata bergerak {trend_label}",
+            xaxis_title="Tanggal penjemputan",
+            yaxis_title="Perjalanan",
             hovermode="x unified",
             height=390,
             legend={"orientation": "h", "y": 1.12},
@@ -381,8 +457,8 @@ if active_view == "Temporal Analysis":
             daily_pd,
             x="day",
             y="cum_trips",
-            title="Cumulative Trips in Selected Period",
-            labels={"day": "Pickup date", "cum_trips": "Cumulative trips"},
+            title="Akumulasi perjalanan pada periode terpilih",
+            labels={"day": "Tanggal penjemputan", "cum_trips": "Akumulasi perjalanan"},
         )
         cumulative_fig.update_traces(
             line_color=TAXI_GOLD,
@@ -400,16 +476,16 @@ if active_view == "Temporal Analysis":
         hourly_pd["hour_label"] = hourly_pd["pickup_hour"].map(lambda hour: f"{hour:02d}:00")
         peak_hour = hourly_pd.loc[hourly_pd["trips"].idxmax()]
         left, right = st.columns(2)
-        left.metric("Busiest Hour", peak_hour["hour_label"])
-        right.metric("Trips at Busiest Hour", fmt_int(peak_hour["trips"]))
+        left.metric("Jam paling ramai", peak_hour["hour_label"])
+        right.metric("Perjalanan pada jam ramai", fmt_int(peak_hour["trips"]))
         hourly_fig = px.bar(
             hourly_pd,
             x="hour_label",
             y="trips",
             color="trips",
             color_continuous_scale=TAXI_SCALE,
-            title="Trips by Pickup Hour",
-            labels={"hour_label": "Hour of day", "trips": "Trips"},
+            title="Perjalanan berdasarkan jam penjemputan",
+            labels={"hour_label": "Jam", "trips": "Perjalanan"},
         )
         hourly_fig.update_layout(height=360, coloraxis_showscale=False)
         _style_figure(hourly_fig)
@@ -418,7 +494,8 @@ if active_view == "Temporal Analysis":
     if temporal_counts.is_empty():
         _show_empty()
     else:
-        heatmap_pd = _to_pandas(pivot_heatmap(temporal_counts))
+        heatmap_counts = service.dow_hour_counts(filters)
+        heatmap_pd = _to_pandas(pivot_heatmap(heatmap_counts))
         day_labels = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
         heatmap_fig = go.Figure(
             go.Heatmap(
@@ -426,24 +503,24 @@ if active_view == "Temporal Analysis":
                 x=[f"{hour:02d}:00" for hour in range(24)],
                 y=day_labels,
                 colorscale=TAXI_SCALE,
-                colorbar={"title": "Trips"},
-                hovertemplate="%{y}<br>Hour: %{x}<br>Trips: %{z:,.0f}<extra></extra>",
+            colorbar={"title": "Perjalanan"},
+                hovertemplate="%{y}<br>Jam: %{x}<br>Perjalanan: %{z:,.0f}<extra></extra>",
             )
         )
         heatmap_fig.update_layout(
-            title="Trip Activity by Weekday and Hour",
-            xaxis_title="Pickup hour",
-            yaxis_title="Pickup weekday",
+            title="Aktivitas perjalanan berdasarkan hari dan jam",
+            xaxis_title="Jam penjemputan",
+            yaxis_title="Hari penjemputan",
             height=380,
         )
         _style_figure(heatmap_fig)
         st.plotly_chart(heatmap_fig, width="stretch")
 
-if active_view == "Fare & Distribution":
-    st.subheader("Fare & Distribution")
+if active_view == "Biaya & jarak":
+    st.subheader("Berapa biaya dan jarak perjalanan?")
     st.caption(
-        "Fare distribution uses total trip amount from $0 up to (but not including) $100. "
-        "Summary statistics include all matching records, including rule-based anomalies."
+        "Distribusi menggunakan total pembayaran dari $0 sampai kurang dari $100. "
+        "Statistik menampilkan seluruh catatan yang cocok, termasuk data tidak wajar."
     )
     fare_bins = service.fare_histogram(filters, bin_width=5, max_fare=100)
     fare_stats = service.distribution_stats(filters, column="total_amount", valid_only=False)
@@ -456,12 +533,12 @@ if active_view == "Fare & Distribution":
             x="bin_start",
             y="trips",
             custom_data=["bin_end"],
-            title="Trip Amount Distribution",
-            labels={"bin_start": "Total amount (USD)", "trips": "Trips"},
+            title="Distribusi total pembayaran",
+            labels={"bin_start": "Total pembayaran (USD)", "trips": "Perjalanan"},
         )
         fare_fig.update_traces(
             marker_color=TAXI_GOLD,
-            hovertemplate="$%{x:.0f}–$%{customdata[0]:.0f}<br>Trips: %{y:,.0f}<extra></extra>",
+            hovertemplate="$%{x:.0f}–$%{customdata[0]:.0f}<br>Perjalanan: %{y:,.0f}<extra></extra>",
         )
         fare_fig.update_layout(height=370, bargap=0.05)
         _style_figure(fare_fig)
@@ -471,45 +548,28 @@ if active_view == "Fare & Distribution":
 
     if fare_stats_row["n"]:
         fare_metrics = st.columns(4)
-        fare_metrics[0].metric("Mean Total Amount", _money(fare_stats_row["mean"]))
+        fare_metrics[0].metric("Rata-rata pembayaran", _money(fare_stats_row["mean"]))
         fare_metrics[1].metric("Median", _money(fare_stats_row["median"]))
         fare_metrics[2].metric("Minimum", _money(fare_stats_row["min"]))
-        fare_metrics[3].metric("Maximum", _money(fare_stats_row["max"]))
-        stats_labels = {
-            "n": "Records",
-            "mean": "Mean",
-            "median": "Median",
-            "min": "Minimum",
-            "q1": "Q1 (25%)",
-            "q3": "Q3 (75%)",
-            "p95": "95th percentile",
-            "max": "Maximum",
-            "std": "Standard deviation",
-            "iqr": "Interquartile range",
-            "lower_fence": "Lower Tukey fence",
-            "upper_fence": "Upper Tukey fence",
-        }
-        with st.expander("Fare statistics details"):
-            fare_stats_table = pd.DataFrame(
-                {
-                    "Measure": list(stats_labels.values()),
-                    "Value": [
-                        fmt_int(fare_stats_row[key])
-                        if key == "n"
-                        else _money(fare_stats_row[key])
-                        for key in stats_labels
-                    ],
-                }
+        fare_metrics[3].metric("Maksimum", _money(fare_stats_row["max"]))
+        with st.expander("Detail penting pembayaran"):
+            detail_cols = st.columns(4)
+            detail_cols[0].metric("Catatan", fmt_int(fare_stats_row["n"]))
+            detail_cols[1].metric("Q1 (25%)", _money(fare_stats_row["q1"]))
+            detail_cols[2].metric("Q3 (75%)", _money(fare_stats_row["q3"]))
+            detail_cols[3].metric("Persentil 95", _money(fare_stats_row["p95"]))
+            st.caption(
+                f"Rentang tengah 50% perjalanan berada antara {_money(fare_stats_row['q1'])} "
+                f"dan {_money(fare_stats_row['q3'])}."
             )
-            st.dataframe(fare_stats_table, width="stretch", hide_index=True)
 
     distance_bins = service.distance_histogram(filters, bin_width=2, max_distance=60)
     distance_stats = service.distribution_stats(
         filters, column="trip_distance", valid_only=False
     )
     distance_row = distance_stats.row(0, named=True)
-    st.markdown("#### Distance Distribution")
-    st.caption("Distance histogram includes non-negative distances below 60 miles.")
+    st.markdown("#### Distribusi jarak perjalanan")
+    st.caption("Grafik menampilkan jarak tidak negatif di bawah 60 mil.")
     if not distance_bins.is_empty():
         distance_pd = _to_pandas(distance_bins)
         distance_fig = px.bar(
@@ -517,12 +577,12 @@ if active_view == "Fare & Distribution":
             x="bin_start",
             y="trips",
             custom_data=["bin_end"],
-            title="Trip Distance Distribution",
-            labels={"bin_start": "Distance (miles)", "trips": "Trips"},
+            title="Distribusi jarak perjalanan",
+            labels={"bin_start": "Jarak (mil)", "trips": "Perjalanan"},
         )
         distance_fig.update_traces(
             marker_color=TAXI_ASPHALT,
-            hovertemplate="%{x:.0f}–%{customdata[0]:.0f} mi<br>Trips: %{y:,.0f}<extra></extra>",
+                hovertemplate="%{x:.0f}–%{customdata[0]:.0f} mil<br>Perjalanan: %{y:,.0f}<extra></extra>",
         )
         distance_fig.update_layout(height=350, bargap=0.05)
         _style_figure(distance_fig)
@@ -531,22 +591,22 @@ if active_view == "Fare & Distribution":
         _show_empty()
     if distance_row["n"]:
         distance_metrics = st.columns(4)
-        distance_metrics[0].metric("Mean Distance", _number(distance_row["mean"], " mi"))
-        distance_metrics[1].metric("Median Distance", _number(distance_row["median"], " mi"))
-        distance_metrics[2].metric("Minimum", _number(distance_row["min"], " mi"))
-        distance_metrics[3].metric("Maximum", _number(distance_row["max"], " mi"))
+        distance_metrics[0].metric("Jarak rata-rata", _number(distance_row["mean"], " mil"))
+        distance_metrics[1].metric("Median jarak", _number(distance_row["median"], " mil"))
+        distance_metrics[2].metric("Minimum", _number(distance_row["min"], " mil"))
+        distance_metrics[3].metric("Maksimum", _number(distance_row["max"], " mil"))
 
-    st.markdown("#### Anomaly Overview")
+    st.markdown("#### Kualitas data perjalanan")
     st.caption(
-        "Anomaly categories overlap: a single trip may satisfy multiple rules. "
-        "The unique-record metric counts each matching trip once."
+        "Satu perjalanan dapat memenuhi lebih dari satu aturan. "
+        "Jumlah perjalanan tidak wajar tetap dihitung satu kali."
     )
     anomaly_counts = service.anomaly_summary(filters)
     unique_anomalies = service.anomaly_unique_count(filters)
     anomaly_pd = _to_pandas(anomaly_counts)
     anomaly_metrics = st.columns(2)
-    anomaly_metrics[0].metric("Unique Anomalous Trips", fmt_int(unique_anomalies))
-    anomaly_metrics[1].metric("Anomaly Categories", str(anomaly_counts.height))
+    anomaly_metrics[0].metric("Perjalanan tidak wajar", fmt_int(unique_anomalies))
+    anomaly_metrics[1].metric("Persentase data tidak wajar", f"{summary['anomaly_rate']:.2f}%")
     if unique_anomalies:
         anomaly_fig = px.bar(
             anomaly_pd,
@@ -555,53 +615,133 @@ if active_view == "Fare & Distribution":
             orientation="h",
             color="trips",
             color_continuous_scale=ANOMALY_SCALE,
-            title="Trips by Anomaly Rule (categories may overlap)",
-            labels={"trips": "Matching records", "reason": "Rule"},
+            title="Perjalanan berdasarkan alasan data tidak wajar",
+            labels={"trips": "Catatan yang cocok", "reason": "Alasan"},
         )
         anomaly_fig.update_layout(height=360, coloraxis_showscale=False)
         _style_figure(anomaly_fig)
         anomaly_fig.update_layout(yaxis={"autorange": "reversed"})
         st.plotly_chart(anomaly_fig, width="stretch")
-        st.dataframe(
-            anomaly_pd.rename(columns={"reason": "Anomaly rule", "trips": "Matching records"}),
-            width="stretch",
-            hide_index=True,
-        )
-        st.markdown("#### Anomaly Details")
+        st.caption("Kategori dapat tumpang tindih; satu perjalanan bisa memenuhi beberapa aturan.")
         samples = service.anomaly_samples(filters, limit=200)
         if samples.is_empty():
-            st.info("No anomalous trip samples were returned.")
+            st.info("Tidak ada contoh perjalanan tidak wajar yang dapat ditampilkan.")
         else:
-            samples_pd = _to_pandas(samples)
-            st.dataframe(samples_pd, width="stretch", hide_index=True)
-            st.download_button(
-                "Download anomaly sample (CSV)",
-                data=samples.write_csv().encode("utf-8-sig"),
-                file_name="nyc_taxi_anomaly_sample.csv",
-                mime="text/csv",
+            samples_pd = _to_pandas(samples).rename(
+                columns={
+                    "tpep_pickup_datetime": "Waktu penjemputan",
+                    "tpep_dropoff_datetime": "Waktu tujuan",
+                    "PULocationID": "ID zona penjemputan",
+                    "DOLocationID": "ID zona tujuan",
+                    "trip_distance": "Jarak (mil)",
+                    "fare_amount": "Tarif dasar (USD)",
+                    "total_amount": "Total pembayaran (USD)",
+                    "payment_type": "Kode pembayaran",
+                    "RatecodeID": "Kode tarif",
+                }
             )
+            with st.expander("Lihat contoh data tidak wajar"):
+                st.caption("Ditampilkan 20 contoh pertama; seluruh contoh tetap tersedia untuk diunduh.")
+                st.dataframe(samples_pd.head(20), width="stretch", hide_index=True)
+                st.download_button(
+                    "Unduh contoh data tidak wajar (CSV)",
+                    data=samples.write_csv().encode("utf-8-sig"),
+                    file_name="nyc_taxi_anomaly_sample.csv",
+                    mime="text/csv",
+                )
     else:
-        st.success("No trips matched the configured anomaly rules for these filters.")
+        st.success("Tidak ada perjalanan dengan data tidak wajar pada filter ini.")
 
-if active_view == "Spatial Mobility":
-    st.subheader("Spatial Mobility")
+    with st.expander("Tentang kualitas dataset"):
+        try:
+            quality_lines = describe_quality(service.data_quality_report(), lang="id")
+            for line in quality_lines:
+                st.markdown(f"- {line}")
+        except Exception as exc:
+            st.info(f"Ringkasan kualitas data belum tersedia: {exc}")
+
+if active_view == "Zona & rute":
+    st.subheader("Dari mana dan ke mana orang bepergian?")
     st.caption(
-        "Zone identifiers are shown as supplied in the trip data. No geographic map is "
-        "displayed because no zone-boundary or coordinate dataset is included."
+        "Nama zona dan borough digunakan agar lokasi lebih mudah dipahami. "
+        "Dashboard tidak menampilkan peta karena data perjalanan tidak menyertakan koordinat."
     )
     pickup_rank = service.top_zones(filters, kind="pickup", n=15)
     dropoff_rank = service.top_zones(filters, kind="dropoff", n=15)
     routes = service.top_routes(filters, n=15)
 
+    map_controls = st.columns(2)
+    map_kind_label = map_controls[0].selectbox(
+        "Tampilkan lokasi",
+        ["Penjemputan", "Tujuan"],
+        key="map_kind",
+    )
+    map_metric_labels = {
+        "Jumlah perjalanan": "trips",
+        "Rata-rata pembayaran": "avg_fare",
+        "Rata-rata jarak": "avg_distance",
+        "Total pembayaran": "revenue",
+    }
+    map_metric_label = map_controls[1].selectbox(
+        "Warna peta berdasarkan",
+        list(map_metric_labels),
+        key="map_metric",
+    )
+    map_kind = "pickup" if map_kind_label == "Penjemputan" else "dropoff"
+    map_data = service.top_zones(filters, kind=map_kind, n=None)
+    if not map_data.is_empty() and ZONE_GEOJSON_PATH.is_file():
+        try:
+            map_pd = _to_pandas(map_data)
+            map_metric = map_metric_labels[map_metric_label]
+            map_fig = px.choropleth_map(
+                map_pd,
+                geojson=_load_zone_geojson(),
+                locations="zone_id",
+                featureidkey="properties.locationid",
+                color=map_metric,
+                color_continuous_scale=TAXI_SCALE,
+                hover_name="zone",
+                hover_data={
+                    "zone_id": True,
+                    "borough": True,
+                    "trips": ":,.0f",
+                    "share_of_selection": ":.2f",
+                    "avg_fare": ":.2f",
+                    "avg_distance": ":.2f",
+                    map_metric: ":.2f",
+                },
+                labels={
+                    "zone_id": "ID zona",
+                    "borough": "Borough",
+                    "trips": "Perjalanan",
+                    "share_of_selection": "Kontribusi (%)",
+                    "avg_fare": "Rata-rata pembayaran",
+                    "avg_distance": "Rata-rata jarak (mil)",
+                    "revenue": "Total pembayaran",
+                    "color": map_metric_label,
+                },
+                center={"lat": 40.72, "lon": -73.95},
+                zoom=9.2,
+                map_style="carto-positron",
+                title=f"{map_metric_label} berdasarkan zona {map_kind_label.lower()}",
+            )
+            map_fig.update_layout(height=560, margin={"l": 0, "r": 0, "t": 55, "b": 0})
+            st.plotly_chart(map_fig, width="stretch")
+            st.caption("Warna yang lebih gelap menunjukkan nilai yang lebih tinggi pada zona tersebut.")
+        except Exception as exc:
+            st.info(f"Peta zona belum dapat ditampilkan: {exc}")
+    elif not ZONE_GEOJSON_PATH.is_file():
+        st.info("File geometri zona belum tersedia. Jalankan downloader zona terlebih dahulu.")
+
     if pickup_rank.is_empty() and dropoff_rank.is_empty():
         _show_empty()
     else:
-        pickup_pd = _to_pandas(pickup_rank).assign(direction="Pickup")
-        dropoff_pd = _to_pandas(dropoff_rank).assign(direction="Drop-off")
+        pickup_pd = _to_pandas(pickup_rank).assign(direction="Penjemputan")
+        dropoff_pd = _to_pandas(dropoff_rank).assign(direction="Tujuan")
         left, right = st.columns(2)
         for column, data, heading, color in (
-            (left, pickup_pd, "Top 15 Pickup Zones", TAXI_GOLD),
-            (right, dropoff_pd, "Top 15 Drop-off Zones", TAXI_ASPHALT),
+            (left, pickup_pd, "15 zona penjemputan teratas", TAXI_GOLD),
+            (right, dropoff_pd, "15 zona tujuan teratas", TAXI_ASPHALT),
         ):
             column.markdown(f"#### {heading}")
             if not data.empty:
@@ -611,17 +751,17 @@ if active_view == "Spatial Mobility":
                     y="zone",
                     orientation="h",
                     title=heading,
-                    labels={"trips": "Trips", "zone": "Zone ID"},
+                    labels={"trips": "Perjalanan", "zone": "Zona"},
                 )
                 zone_fig.update_traces(marker_color=color)
                 _style_figure(zone_fig, height=480)
                 column.plotly_chart(zone_fig, width="stretch")
             else:
-                column.info("No zones match these filters.")
+                column.info("Tidak ada zona yang cocok dengan filter ini.")
 
-        st.markdown("#### Top 15 Popular Routes")
+        st.markdown("#### 15 rute yang paling sering digunakan")
         if routes.is_empty():
-            st.info("No routes match these filters.")
+            st.info("Tidak ada rute yang cocok dengan filter ini.")
         else:
             routes_pd = _to_pandas(routes)
             route_fig = px.bar(
@@ -629,45 +769,53 @@ if active_view == "Spatial Mobility":
                 x="trips",
                 y="route",
                 orientation="h",
-                title="Most Frequent Pickup-to-Drop-off Routes",
-                labels={"trips": "Trips", "route": "Route"},
+                title="Rute penjemputan ke tujuan yang paling sering",
+                labels={"trips": "Perjalanan", "route": "Rute"},
                 hover_data={"avg_fare": ":.2f", "avg_distance": ":.2f"},
             )
             route_fig.update_traces(marker_color=TAXI_GOLD)
             _style_figure(route_fig, height=480)
             st.plotly_chart(route_fig, width="stretch")
 
-        st.markdown("#### Mobility Summary")
-        zone_summary = pl.concat(
-            [
-                pickup_rank.with_columns(pl.lit("Pickup").alias("direction")),
-                dropoff_rank.with_columns(pl.lit("Drop-off").alias("direction")),
-            ],
-            how="vertical",
-        )
-        st.dataframe(_to_pandas(zone_summary), width="stretch", hide_index=True)
-        with st.expander("Route summary table"):
-            st.dataframe(_to_pandas(routes), width="stretch", hide_index=True)
+        st.markdown("#### Ringkasan cepat")
+        summary_cols = st.columns(2)
+        for column, frame, title in (
+            (summary_cols[0], pickup_rank, "Zona penjemputan utama"),
+            (summary_cols[1], dropoff_rank, "Zona tujuan utama"),
+        ):
+            lines = [f"**{title}**"]
+            for index, row in enumerate(frame.head(5).iter_rows(named=True), start=1):
+                share = float(row["share_of_selection"] or 0)
+                lines.append(f"{index}. **{row['zone']}** — {int(row['trips']):,} perjalanan ({share:.1f}%)")
+            column.markdown("\n\n".join(lines))
 
-if active_view == "Trip Details":
-    st.subheader("Trip Details")
-    st.caption("The query is limited in DuckDB before returning rows to the dashboard.")
+        if not routes.is_empty():
+            st.markdown("#### Rute utama")
+            route_lines = []
+            for index, row in enumerate(routes.head(5).iter_rows(named=True), start=1):
+                share = float(row["share_of_selection"] or 0)
+                route_lines.append(f"{index}. **{row['route']}** — {int(row['trips']):,} perjalanan ({share:.1f}%)")
+            st.markdown("\n\n".join(route_lines))
+
+if active_view == "Detail perjalanan":
+    st.subheader("Detail perjalanan")
+    st.caption("Jumlah baris dibatasi di DuckDB sebelum dikirim ke dashboard.")
     control_cols = st.columns([1, 1, 1])
     record_limit = control_cols[0].select_slider(
-        "Maximum records",
+        "Maksimum catatan",
         options=[100, 250, 500, 1000, 2500, 5000],
         value=1000,
     )
     order_options = {
-        "Pickup time": "tpep_pickup_datetime",
-        "Trip distance": "trip_distance",
-        "Fare amount": "fare_amount",
-        "Total amount": "total_amount",
+        "Waktu penjemputan": "tpep_pickup_datetime",
+        "Jarak perjalanan": "trip_distance",
+        "Tarif dasar": "fare_amount",
+        "Total pembayaran": "total_amount",
     }
-    order_label = control_cols[1].selectbox("Sort by", list(order_options))
+    order_label = control_cols[1].selectbox("Urutkan berdasarkan", list(order_options))
     descending = control_cols[2].selectbox(
-        "Sort direction", ["Ascending", "Descending"]
-    ) == "Descending"
+        "Arah urutan", ["Terkecil ke terbesar", "Terbesar ke terkecil"]
+    ) == "Terbesar ke terkecil"
     details = service.trip_details(
         filters,
         limit=record_limit,
@@ -678,29 +826,55 @@ if active_view == "Trip Details":
         _show_empty()
     else:
         details_pd = _to_pandas(details)
-        st.caption(f"Showing {len(details_pd):,} records.")
+        details_display = details_pd.rename(
+            columns={
+                "PULocationID": "ID zona penjemputan",
+                "DOLocationID": "ID zona tujuan",
+                "RatecodeID": "Kode tarif",
+                "payment_type": "Kode pembayaran",
+                "passenger_count": "Jumlah penumpang",
+            }
+        )
+        details_display["Durasi manusiawi"] = details_pd["trip_duration_min"].apply(
+            lambda value: format_duration(value, lang="id")
+        )
+        details_display["Jarak (km)"] = details_pd["trip_distance"].apply(miles_to_km)
+        st.caption(f"Menampilkan {len(details_pd):,} catatan.")
         st.dataframe(
-            details_pd,
+            details_display,
             width="stretch",
             hide_index=True,
             column_config={
                 "tpep_pickup_datetime": st.column_config.DatetimeColumn(
-                    "Pickup time", format="YYYY-MM-DD HH:mm:ss"
+                    "Waktu penjemputan", format="YYYY-MM-DD HH:mm:ss"
                 ),
                 "tpep_dropoff_datetime": st.column_config.DatetimeColumn(
-                    "Drop-off time", format="YYYY-MM-DD HH:mm:ss"
+                    "Waktu tujuan", format="YYYY-MM-DD HH:mm:ss"
                 ),
-                "trip_distance": st.column_config.NumberColumn("Distance (mi)", format="%.2f"),
-                "fare_amount": st.column_config.NumberColumn("Fare (USD)", format="$%.2f"),
+                "trip_distance": st.column_config.NumberColumn("Jarak (mil)", format="%.2f"),
+                "fare_amount": st.column_config.NumberColumn("Tarif dasar (USD)", format="$%.2f"),
                 "tip_amount": st.column_config.NumberColumn("Tip (USD)", format="$%.2f"),
-                "total_amount": st.column_config.NumberColumn("Total (USD)", format="$%.2f"),
-                "trip_duration_min": st.column_config.NumberColumn("Duration (min)", format="%.2f"),
-                "avg_speed_mph": st.column_config.NumberColumn("Average speed (mph)", format="%.2f"),
+                "total_amount": st.column_config.NumberColumn("Total pembayaran (USD)", format="$%.2f"),
+                "trip_duration_min": st.column_config.NumberColumn("Durasi (menit)", format="%.2f"),
+                "avg_speed_mph": st.column_config.NumberColumn("Kecepatan rata-rata (mil/jam)", format="%.2f"),
+                "Durasi manusiawi": st.column_config.TextColumn("Durasi"),
+                "Jarak (km)": st.column_config.NumberColumn("Jarak (km)", format="%.2f"),
+                "pickup_zone": st.column_config.TextColumn("Zona penjemputan"),
+                "pickup_borough": st.column_config.TextColumn("Borough penjemputan"),
+                "dropoff_zone": st.column_config.TextColumn("Zona tujuan"),
+                "dropoff_borough": st.column_config.TextColumn("Borough tujuan"),
+                "payment_label": st.column_config.TextColumn("Metode pembayaran"),
+                "rate_code_label": st.column_config.TextColumn("Jenis tarif"),
+                "ID zona penjemputan": st.column_config.NumberColumn("ID zona penjemputan"),
+                "ID zona tujuan": st.column_config.NumberColumn("ID zona tujuan"),
+                "Kode tarif": st.column_config.NumberColumn("Kode tarif"),
+                "Kode pembayaran": st.column_config.NumberColumn("Kode pembayaran"),
+                "Jumlah penumpang": st.column_config.NumberColumn("Jumlah penumpang"),
             },
         )
         st.download_button(
-            "Download visible records (CSV)",
-            data=details.write_csv().encode("utf-8-sig"),
+            "Unduh catatan yang terlihat (CSV)",
+            data=details_display.to_csv(index=False).encode("utf-8-sig"),
             file_name="nyc_yellow_taxi_trip_details.csv",
             mime="text/csv",
             width="content",
@@ -708,7 +882,7 @@ if active_view == "Trip Details":
 
 st.divider()
 st.markdown(
-    '<div class="taxi-footer">NYC Mobility Analytics Dashboard · '
-    "Source: NYC TLC Yellow Taxi Trip Records 2025</div>",
+    '<div class="taxi-footer">Dashboard Mobilitas Taksi New York · '
+    "Sumber: Data Perjalanan Taksi Kuning NYC 2025</div>",
     unsafe_allow_html=True,
 )
