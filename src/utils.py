@@ -1,5 +1,3 @@
-"""Utilitas: konstanta, label resmi NYC TLC, filter -> SQL, pemuat data, transformasi Polars."""
-
 from __future__ import annotations
 
 import os
@@ -16,6 +14,7 @@ FILE_PATTERN = "yellow_tripdata_2025-*.parquet"
 DEFAULT_URL_TEMPLATE = (
     "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2025-{month:02d}.parquet"
 )
+DEFAULT_HF_DATASET = "Nizar-186/nyc-taxi-processed-2025"
 
 MIN_DATE = date(2025, 1, 1)
 MAX_DATE = date(2025, 12, 31)
@@ -44,7 +43,6 @@ RATECODE_LABELS = {
 
 DOW_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-# Nama kolom PERSIS sesuai skema dataset.
 TRIP_COLUMNS = [
     "VendorID",
     "tpep_pickup_datetime",
@@ -70,10 +68,8 @@ TRIP_COLUMNS = [
 
 
 class Filters(NamedTuple):
-    """Filter dashboard. Tuple kosong = semua nilai (tanpa filter)."""
-
-    start: str  # ISO date, inklusif
-    end: str  # ISO date, inklusif
+    start: str  
+    end: str  
     pickup_zones: tuple = ()
     dropoff_zones: tuple = ()
     payment_types: tuple = ()
@@ -98,7 +94,6 @@ def _in_clause(column: str, values: tuple) -> str:
 
 
 def build_where(f: Filters) -> str:
-    """Bangun klausa WHERE dari filter (semua nilai divalidasi sebagai date/int)."""
     start = date.fromisoformat(f.start)
     end_exclusive = date.fromisoformat(f.end) + timedelta(days=1)
     conditions = [
@@ -121,6 +116,21 @@ def build_where(f: Filters) -> str:
 # ----------------------------------------------------------------------------
 def get_data_dir() -> Path:
     return Path(os.environ.get("ABD_DATA_DIR", str(PROJECT_ROOT / "data")))
+
+
+def hf_dataset_id() -> str:
+    """ID dataset Hugging Face (env ABD_HF_DATASET menimpa default)."""
+    return os.environ.get("ABD_HF_DATASET", DEFAULT_HF_DATASET).strip() or DEFAULT_HF_DATASET
+
+
+def hf_pattern() -> str:
+    """Pola glob Parquet publik di Hugging Face untuk dibaca DuckDB."""
+    return f"hf://datasets/{hf_dataset_id()}/*.parquet"
+
+
+def use_local_data() -> bool:
+    """True jika mode data lokal dipilih lewat ABD_DATA_DIR atau ABD_USE_LOCAL=1."""
+    return bool(os.environ.get("ABD_DATA_DIR")) or os.environ.get("ABD_USE_LOCAL") == "1"
 
 
 def glob_pattern() -> str:
@@ -147,13 +157,6 @@ def _download_file(url: str, dest: Path) -> None:
 
 
 def ensure_data() -> list[Path]:
-    """Pakai file Parquet lokal jika ada; jika tidak, unduh otomatis dari NYC TLC.
-
-    Env opsional:
-      ABD_DATA_DIR           folder data (default: <proyek>/data)
-      ABD_MONTHS             contoh "1,2,3" -> hanya unduh bulan tsb (hemat disk/RAM di cloud)
-      ABD_DATA_URL_TEMPLATE  template URL berisi {month:02d}
-    """
     data_dir = get_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
 

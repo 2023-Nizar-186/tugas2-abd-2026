@@ -1,5 +1,3 @@
-"""DuckDB queries for the NYC Mobility Analytics dashboard."""
-
 from __future__ import annotations
 
 import math
@@ -22,10 +20,51 @@ from src.transform import (
     flag_anomalies,
     moving_average,
 )
-from src.utils import Filters, build_where, ensure_data, zone_label
+from src.utils import (
+    Filters,
+    build_where,
+    ensure_data,
+    hf_pattern,
+    use_local_data,
+    zone_label,
+)
 
 _lock = threading.Lock()
 _con: duckdb.DuckDBPyConnection | None = None
+_precomputed_anomaly: bool | None = None
+
+GRAINS = ("hour", "day", "week", "month")
+ZONE_COLUMNS = {"pickup": "PULocationID", "dropoff": "DOLocationID"}
+METRIC_COLUMNS = ("total_amount", "trip_distance", "fare_amount", "tip_amount")
+DETAIL_ORDER_COLUMNS = (
+    "tpep_pickup_datetime",
+    "trip_distance",
+    "fare_amount",
+    "total_amount",
+)
+DURATION_MIN = "date_diff('second', tpep_pickup_datetime, tpep_dropoff_datetime) / 60.0"
+ANOMALY_RULES = {
+    LBL_NEG_FARE: "total_amount < 0",
+    LBL_ZERO_DIST: "(trip_distance = 0 AND total_amount > 0)",
+    LBL_NEG_DUR: f"{DURATION_MIN} < 0",
+    LBL_LONG_DUR: f"{DURATION_MIN} > {MAX_DURATION_MIN}",
+    LBL_FAR: f"trip_distance > {MAX_DISTANCE_MILES}",
+    LBL_HIGH_FARE: f"total_amount > {MAX_FARE_USD}",
+}
+ANY_ANOMALY = " OR ".join(f"({condition})" for condition in ANOMALY_RULES.values())
+VALID_TRIP = f"NOT COALESCE({ANY_ANOMALY}, FALSE)"
+
+
+def _parquet_source() -> str:
+    if use_local_data():
+        files = ensure_data()
+        path_literals = []
+        for path in files:
+            escaped_path = path.resolve().as_posix().replace("'", "''")
+            path_literals.append(f"'{escaped_path}'")
+        return f"[{', '.join(path_literals)}]"
+    pattern = hf_pattern().replace("'", "''")
+    return f"'{pattern}'"
 
 GRAINS = ("hour", "day", "week", "month")
 ZONE_COLUMNS = {"pickup": "PULocationID", "dropoff": "DOLocationID"}
@@ -50,32 +89,29 @@ VALID_TRIP = f"NOT COALESCE({ANY_ANOMALY}, FALSE)"
 
 
 def get_connection() -> duckdb.DuckDBPyConnection:
-    """Create one in-memory DuckDB connection over the available 2025 Parquet files."""
-    global _con
+    global _con, _precomputed_anomaly
     with _lock:
         if _con is None:
-            files = ensure_data()
-            path_literals = []
-            for path in files:
-                escaped_path = path.resolve().as_posix().replace("'", "''")
-                path_literals.append(f"'{escaped_path}'")
-            paths = ", ".join(path_literals)
+            source = _parquet_source()
             con = duckdb.connect(":memory:")
+            con.execute("SET enable_http_metadata_cache = true")
+            con.execute("SET parquet_metadata_cache = true")
             con.execute(
                 f"CREATE VIEW trips AS SELECT * FROM "
-                f"read_parquet([{paths}], union_by_name = true)"
+                f"read_parquet({source}, union_by_name = true)"
             )
             _con = con
+            _precomputed_anomaly = None
         return _con
 
 
 def reset_connection() -> None:
-    """Close the connection; primarily used by tests that switch data directories."""
-    global _con
+    global _con, _precomputed_anomaly
     with _lock:
         if _con is not None:
             _con.close()
         _con = None
+        _precomputed_anomaly = None
 
 
 def _run(sql: str) -> pl.DataFrame:
@@ -86,9 +122,29 @@ def _run(sql: str) -> pl.DataFrame:
         cursor.close()
 
 
+def _has_precomputed_anomaly() -> bool:
+    global _precomputed_anomaly
+    if _precomputed_anomaly is None:
+        columns = set(_run("DESCRIBE trips")["column_name"].to_list())
+        _precomputed_anomaly = "is_anomaly" in columns
+    return _precomputed_anomaly
+
+
+def _valid_trip_condition() -> str:
+    if _has_precomputed_anomaly():
+        return "NOT COALESCE(is_anomaly, FALSE)"
+    return VALID_TRIP
+
+
+def _anomaly_condition() -> str:
+    if _has_precomputed_anomaly():
+        return "COALESCE(is_anomaly, FALSE)"
+    return f"({ANY_ANOMALY})"
+
+
 def _where(filters: Filters, valid_only: bool = True) -> str:
     base = build_where(filters)
-    return f"{base} AND {VALID_TRIP}" if valid_only else base
+    return f"{base} AND {_valid_trip_condition()}" if valid_only else base
 
 
 def _check(value, allowed, name: str) -> None:
@@ -109,34 +165,59 @@ def _with_zone_label(df: pl.DataFrame, column: str, output: str) -> pl.DataFrame
 
 
 def dataset_overview() -> dict:
-    """Return total row count and pickup timestamp bounds for the available files."""
-    return _run(
-        """SELECT COUNT(*) AS total_rows,
-                  MIN(tpep_pickup_datetime) AS min_pickup,
-                  MAX(tpep_pickup_datetime) AS max_pickup
-           FROM trips"""
+    row = _run(
+        f"""SELECT CAST(SUM(row_group_num_rows) AS BIGINT) AS total_rows,
+                   MIN(CAST(stats_min_value AS TIMESTAMP)) AS min_pickup,
+                   MAX(CAST(stats_max_value AS TIMESTAMP)) AS max_pickup
+            FROM parquet_metadata({_parquet_source()})
+            WHERE path_in_schema = 'tpep_pickup_datetime'"""
     ).row(0, named=True)
+    if row["total_rows"] is None:
+        return _run(
+            """SELECT COUNT(*) AS total_rows,
+                      MIN(tpep_pickup_datetime) AS min_pickup,
+                      MAX(tpep_pickup_datetime) AS max_pickup
+               FROM trips"""
+        ).row(0, named=True)
+    if row["min_pickup"] is None or row["max_pickup"] is None:
+        bounds = _run(
+            """SELECT MIN(tpep_pickup_datetime) AS min_pickup,
+                      MAX(tpep_pickup_datetime) AS max_pickup
+               FROM trips"""
+        ).row(0, named=True)
+        row.update(bounds)
+    return dict(row)
 
 
 def filter_options() -> dict:
-    """Return available values for categorical and zone sidebar filters."""
+    values = _run(
+        """SELECT kind, value FROM (
+               SELECT CASE
+                          WHEN GROUPING(payment_type) = 0 THEN 'payment_types'
+                          WHEN GROUPING(RatecodeID) = 0 THEN 'rate_codes'
+                          WHEN GROUPING(PULocationID) = 0 THEN 'pickup_zones'
+                          ELSE 'dropoff_zones'
+                      END AS kind,
+                      CASE
+                          WHEN GROUPING(payment_type) = 0 THEN CAST(payment_type AS INTEGER)
+                          WHEN GROUPING(RatecodeID) = 0 THEN CAST(RatecodeID AS INTEGER)
+                          WHEN GROUPING(PULocationID) = 0 THEN CAST(PULocationID AS INTEGER)
+                          ELSE CAST(DOLocationID AS INTEGER)
+                      END AS value
+               FROM trips
+               GROUP BY GROUPING SETS (
+                   (payment_type), (RatecodeID), (PULocationID), (DOLocationID)
+               )
+           )
+           WHERE value IS NOT NULL"""
+    )
     options = {}
-    for key, column in (
-        ("payment_types", "payment_type"),
-        ("rate_codes", "RatecodeID"),
-        ("pickup_zones", "PULocationID"),
-        ("dropoff_zones", "DOLocationID"),
-    ):
-        values = _run(
-            f"SELECT DISTINCT CAST({column} AS INTEGER) AS value FROM trips "
-            f"WHERE {column} IS NOT NULL ORDER BY 1"
-        )
-        options[key] = values["value"].to_list()
+    for key in ("payment_types", "rate_codes", "pickup_zones", "dropoff_zones"):
+        options[key] = sorted(values.filter(pl.col("kind") == key)["value"].to_list())
     return options
 
 
 def kpi_summary(filters: Filters, valid_only: bool = True) -> dict:
-    """Return trip count, mean total amount, mean distance, and total revenue."""
     row = _run(
         f"""SELECT COUNT(*) AS total_trips,
                    AVG(total_amount) AS avg_fare,
@@ -147,10 +228,43 @@ def kpi_summary(filters: Filters, valid_only: bool = True) -> dict:
     return {key: value if value is not None else 0 for key, value in row.items()}
 
 
+def kpi_and_peak(filters: Filters, valid_only: bool = True) -> tuple[dict, pl.DataFrame]:
+    rows = _run(
+        f"""WITH base AS (
+                SELECT isodow(tpep_pickup_datetime) AS pickup_dow,
+                       hour(tpep_pickup_datetime) AS pickup_hour,
+                       total_amount, trip_distance
+                FROM trips WHERE {_where(filters, valid_only)}
+            )
+            SELECT pickup_dow, pickup_hour,
+                   COUNT(*) AS trips,
+                   AVG(total_amount) AS avg_fare,
+                   AVG(trip_distance) AS avg_distance,
+                   SUM(total_amount) AS total_revenue
+            FROM base
+            GROUP BY GROUPING SETS ((pickup_dow, pickup_hour), ())
+            ORDER BY 1 NULLS LAST, 2 NULLS LAST"""
+    )
+    summary = rows.filter(pl.col("pickup_dow").is_null()).row(0, named=True)
+    counts = rows.filter(pl.col("pickup_dow").is_not_null()).select(
+        "pickup_dow", "pickup_hour", "trips"
+    )
+    kpi = {
+        "total_trips": summary["trips"] or 0,
+        "avg_fare": summary["avg_fare"] if summary["avg_fare"] is not None else 0,
+        "avg_distance": summary["avg_distance"]
+        if summary["avg_distance"] is not None
+        else 0,
+        "total_revenue": summary["total_revenue"]
+        if summary["total_revenue"] is not None
+        else 0,
+    }
+    return kpi, counts
+
+
 def trips_by_period(
     filters: Filters, grain: str = "day", valid_only: bool = True
 ) -> pl.DataFrame:
-    """Aggregate trip counts and revenue by an approved time grain."""
     _check(grain, GRAINS, "grain")
     return _run(
         f"""SELECT date_trunc('{grain}', tpep_pickup_datetime) AS period,
@@ -166,7 +280,6 @@ def trips_by_period(
 def daily_trend(
     filters: Filters, window: int = 7, valid_only: bool = True
 ) -> pl.DataFrame:
-    """Return daily counts, cumulative trips, and trip/fare moving averages."""
     window = int(window)
     if window < 1:
         raise ValueError("window harus >= 1")
@@ -190,7 +303,6 @@ def daily_trend(
 
 
 def hourly_pattern(filters: Filters, valid_only: bool = True) -> pl.DataFrame:
-    """Aggregate activity by pickup hour."""
     return _run(
         f"""SELECT hour(tpep_pickup_datetime) AS pickup_hour,
                    COUNT(*) AS trips,
@@ -202,7 +314,6 @@ def hourly_pattern(filters: Filters, valid_only: bool = True) -> pl.DataFrame:
 
 
 def dow_hour_counts(filters: Filters, valid_only: bool = True) -> pl.DataFrame:
-    """Count trips by ISO weekday (Monday=1) and pickup hour."""
     return _run(
         f"""SELECT isodow(tpep_pickup_datetime) AS pickup_dow,
                    hour(tpep_pickup_datetime) AS pickup_hour,
@@ -239,7 +350,6 @@ def fare_histogram(
     max_fare: float = 100,
     valid_only: bool = True,
 ) -> pl.DataFrame:
-    """Return fare-bin counts for total trip amount within [0, max_fare)."""
     return _histogram(filters, "total_amount", bin_width, max_fare, valid_only)
 
 
@@ -249,14 +359,12 @@ def distance_histogram(
     max_distance: float = 60,
     valid_only: bool = True,
 ) -> pl.DataFrame:
-    """Return distance-bin counts within [0, max_distance) miles."""
     return _histogram(filters, "trip_distance", bin_width, max_distance, valid_only)
 
 
 def distribution_stats(
     filters: Filters, column: str = "total_amount", valid_only: bool = False
 ) -> pl.DataFrame:
-    """Return approximate quantiles, descriptive statistics, and Tukey fences."""
     _check(column, METRIC_COLUMNS, "column")
     stats = _run(
         f"""SELECT COUNT({column}) AS n,
@@ -282,7 +390,6 @@ def distribution_stats(
 
 
 def anomaly_summary(filters: Filters) -> pl.DataFrame:
-    """Return per-rule anomaly counts; one trip can match several rules."""
     columns = ", ".join(
         f'COUNT(*) FILTER (WHERE {condition}) AS "{label}"'
         for label, condition in ANOMALY_RULES.items()
@@ -294,22 +401,20 @@ def anomaly_summary(filters: Filters) -> pl.DataFrame:
 
 
 def anomaly_unique_count(filters: Filters) -> int:
-    """Count records matching at least one anomaly rule, without double-counting."""
     row = _run(
         f"""SELECT COUNT(*) AS unique_anomalies FROM trips
-            WHERE {build_where(filters)} AND ({ANY_ANOMALY})"""
+            WHERE {build_where(filters)} AND {_anomaly_condition()}"""
     ).row(0, named=True)
     return int(row["unique_anomalies"])
 
 
 def anomaly_samples(filters: Filters, limit: int = 200) -> pl.DataFrame:
-    """Return a bounded sample of anomalous trips with all matching reasons."""
     limit = _positive_limit(limit, "limit", 10_000)
     sample = _run(
         f"""SELECT tpep_pickup_datetime, tpep_dropoff_datetime, PULocationID, DOLocationID,
                    trip_distance, fare_amount, total_amount, payment_type, RatecodeID
             FROM trips
-            WHERE {build_where(filters)} AND ({ANY_ANOMALY})
+            WHERE {build_where(filters)} AND {_anomaly_condition()}
             ORDER BY abs(total_amount) DESC NULLS LAST
             LIMIT {limit}"""
     )
@@ -322,7 +427,6 @@ def top_zones(
     n: int | None = 15,
     valid_only: bool = True,
 ) -> pl.DataFrame:
-    """Return busiest pickup or drop-off zones."""
     _check(kind, ZONE_COLUMNS, "kind")
     column = ZONE_COLUMNS[kind]
     limit_clause = ""
@@ -343,7 +447,6 @@ def top_zones(
 def top_routes(
     filters: Filters, n: int = 15, valid_only: bool = True
 ) -> pl.DataFrame:
-    """Return busiest pickup-to-dropoff zone pairs."""
     limit = _positive_limit(n, "n", 10_000)
     routes = _run(
         f"""SELECT PULocationID AS pu_zone_id, DOLocationID AS do_zone_id,
@@ -371,7 +474,6 @@ def trip_details(
     descending: bool = False,
     valid_only: bool = False,
 ) -> pl.DataFrame:
-    """Return a bounded detail sample enriched with duration and category labels."""
     _check(order_by, DETAIL_ORDER_COLUMNS, "order_by")
     row_limit = _positive_limit(limit, "limit", 100_000)
     direction = "DESC" if descending else "ASC"

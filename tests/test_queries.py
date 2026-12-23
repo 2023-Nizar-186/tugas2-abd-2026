@@ -73,7 +73,18 @@ def raw(tmp_path_factory):
 
 
 def test_overview(raw):
-    assert q.dataset_overview()["total_rows"] == raw.height
+    overview = q.dataset_overview()
+    assert overview["total_rows"] == raw.height
+    assert overview["min_pickup"] == raw["tpep_pickup_datetime"].min()
+    assert overview["max_pickup"] == raw["tpep_pickup_datetime"].max()
+
+
+def test_filter_options(raw):
+    options = q.filter_options()
+    assert options["payment_types"] == sorted(raw["payment_type"].drop_nulls().unique().to_list())
+    assert options["rate_codes"] == sorted(raw["RatecodeID"].drop_nulls().unique().to_list())
+    assert options["pickup_zones"] == sorted(raw["PULocationID"].drop_nulls().unique().to_list())
+    assert options["dropoff_zones"] == sorted(raw["DOLocationID"].drop_nulls().unique().to_list())
 
 
 def test_kpi_excludes_anomalies_by_default(raw):
@@ -81,6 +92,34 @@ def test_kpi_excludes_anomalies_by_default(raw):
     assert q.kpi_summary(ALL)["total_trips"] == valid.height
     assert q.kpi_summary(ALL, valid_only=False)["total_trips"] == raw.height
     assert q.kpi_summary(ALL)["avg_fare"] == pytest.approx(valid["total_amount"].mean())
+
+
+def test_kpi_and_peak_matches_individual_queries(raw):
+    kpi, counts = q.kpi_and_peak(ALL)
+    expected_kpi = q.kpi_summary(ALL)
+    expected_counts = q.dow_hour_counts(ALL)
+    assert kpi["total_trips"] == expected_kpi["total_trips"]
+    assert kpi["avg_fare"] == pytest.approx(expected_kpi["avg_fare"])
+    assert kpi["avg_distance"] == pytest.approx(expected_kpi["avg_distance"])
+    assert kpi["total_revenue"] == pytest.approx(expected_kpi["total_revenue"])
+    assert counts.height == expected_counts.height
+    assert counts["trips"].sum() == expected_counts["trips"].sum()
+    assert find_peak(counts) == find_peak(expected_counts)
+
+
+def test_uses_precomputed_anomaly_flag(tmp_path, monkeypatch):
+    flagged = flag_anomalies(pl.DataFrame(_make_rows()))
+    flagged.write_parquet(tmp_path / "yellow_tripdata_2025-01.parquet")
+    monkeypatch.setenv("ABD_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ABD_MONTHS", "1")
+    q.reset_connection()
+    try:
+        assert q._has_precomputed_anomaly() is True
+        assert q.kpi_summary(ALL)["total_trips"] == int((~flagged["is_anomaly"]).sum())
+        assert q.anomaly_unique_count(ALL) == int(flagged["is_anomaly"].sum())
+        assert q.anomaly_samples(ALL, limit=50).height == int(flagged["is_anomaly"].sum())
+    finally:
+        q.reset_connection()
 
 
 def test_sql_anomaly_rules_match_polars(raw):
@@ -122,6 +161,10 @@ def test_filters_dates_and_zones(raw):
 def test_empty_result_is_safe(raw):
     f = Filters("2025-12-01", "2025-12-31")
     assert q.kpi_summary(f)["total_trips"] == 0
+    empty_kpi, empty_counts = q.kpi_and_peak(f)
+    assert empty_kpi["total_trips"] == 0
+    assert empty_kpi["avg_fare"] == 0
+    assert empty_counts.is_empty()
     assert q.dow_hour_counts(f).is_empty()
     assert pivot_heatmap(q.dow_hour_counts(f)).shape == (7, 25)
     assert find_peak(q.dow_hour_counts(f)) is None
