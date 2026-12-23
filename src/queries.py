@@ -66,6 +66,27 @@ def _parquet_source() -> str:
     pattern = hf_pattern().replace("'", "''")
     return f"'{pattern}'"
 
+GRAINS = ("hour", "day", "week", "month")
+ZONE_COLUMNS = {"pickup": "PULocationID", "dropoff": "DOLocationID"}
+METRIC_COLUMNS = ("total_amount", "trip_distance", "fare_amount", "tip_amount")
+DETAIL_ORDER_COLUMNS = (
+    "tpep_pickup_datetime",
+    "trip_distance",
+    "fare_amount",
+    "total_amount",
+)
+DURATION_MIN = "date_diff('second', tpep_pickup_datetime, tpep_dropoff_datetime) / 60.0"
+ANOMALY_RULES = {
+    LBL_NEG_FARE: "total_amount < 0",
+    LBL_ZERO_DIST: "(trip_distance = 0 AND total_amount > 0)",
+    LBL_NEG_DUR: f"{DURATION_MIN} < 0",
+    LBL_LONG_DUR: f"{DURATION_MIN} > {MAX_DURATION_MIN}",
+    LBL_FAR: f"trip_distance > {MAX_DISTANCE_MILES}",
+    LBL_HIGH_FARE: f"total_amount > {MAX_FARE_USD}",
+}
+ANY_ANOMALY = " OR ".join(f"({condition})" for condition in ANOMALY_RULES.values())
+VALID_TRIP = f"NOT COALESCE({ANY_ANOMALY}, FALSE)"
+
 
 def get_connection() -> duckdb.DuckDBPyConnection:
     global _con, _precomputed_anomaly
