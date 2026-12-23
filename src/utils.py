@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -137,6 +137,32 @@ def ratecode_label(code: int) -> str:
 def _in_clause(column: str, values: tuple) -> str:
     items = ",".join(str(int(v)) for v in values)
     return f"{column} IN ({items})"
+
+
+def build_where_params(f: Filters) -> tuple[str, list[object]]:
+    """Susun klausa WHERE dengan placeholder ? dan daftar parameter terikat."""
+    validate_filters(f)
+    start = date.fromisoformat(f.start)
+    end_exclusive = date.fromisoformat(f.end) + timedelta(days=1)
+    conditions = [
+        "tpep_pickup_datetime >= ?",
+        "tpep_pickup_datetime < ?",
+    ]
+    params: list[object] = [
+        datetime.combine(start, time.min),
+        datetime.combine(end_exclusive, time.min),
+    ]
+    for column, values in (
+        ("PULocationID", f.pickup_zones),
+        ("DOLocationID", f.dropoff_zones),
+        ("payment_type", f.payment_types),
+        ("RatecodeID", f.rate_codes),
+    ):
+        if values:
+            placeholders = ",".join("?" for _ in values)
+            conditions.append(f"{column} IN ({placeholders})")
+            params.extend(int(value) for value in values)
+    return " AND ".join(conditions), params
 
 
 def build_where(f: Filters) -> str:

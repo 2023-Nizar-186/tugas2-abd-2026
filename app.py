@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime
+from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
@@ -26,9 +27,10 @@ from src.utils import (
     Filters,
     fmt_int,
     fmt_money,
-    format_peak,
 )
 
+
+MODEL_METRICS_PATH = Path(__file__).resolve().parent / "data" / "model_metrics.json"
 
 TAXI_YELLOW = "#F5C518"
 TAXI_GOLD = "#A16207"
@@ -200,6 +202,36 @@ def _to_pandas(frame: pl.DataFrame) -> pd.DataFrame:
 def _load_zone_geojson() -> dict:
     with ZONE_GEOJSON_PATH.open("r", encoding="utf-8") as handle:
         return json.load(handle)
+
+
+@st.cache_data
+def _load_model_metrics() -> dict | None:
+    if not MODEL_METRICS_PATH.is_file():
+        return None
+    try:
+        with MODEL_METRICS_PATH.open("r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _model_insight() -> str | None:
+    model_metrics = _load_model_metrics()
+    if not model_metrics:
+        return None
+    metrics = model_metrics.get("metrics", {})
+    try:
+        rmse = float(metrics["rmse"])
+        mae = float(metrics["mae"])
+        r2 = float(metrics["r2"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (
+        f"Model {model_metrics.get('model', 'regresi')} memperkirakan total pembayaran "
+        f"dengan RMSE ${rmse:.2f}, MAE ${mae:.2f}, dan R² {r2:.2f} "
+        f"pada {fmt_int(model_metrics.get('test_rows', 0))} data uji "
+        f"(evaluasi global sampel 2025, bukan spesifik filter ini)."
+    )
 
 
 def _money(value: object) -> str:
@@ -377,6 +409,7 @@ st.caption(
     "ditandai memiliki data tidak wajar dan tidak digunakan dalam KPI."
 )
 
+comparison_kpi = None
 try:
     comparison_period = previous_period(filters)
     if date.fromisoformat(comparison_period.start) >= MIN_DATE:
@@ -388,10 +421,35 @@ try:
             f"rata-rata pembayaran {deltas['avg_fare']:+.1f}%."
         )
 except (ValueError, TypeError, ZeroDivisionError):
-    pass
+    comparison_kpi = None
 
 if not kpi["total_trips"]:
     _show_empty()
+
+if kpi["total_trips"]:
+    try:
+        insight_top_zone = service.top_zones(filters, kind="pickup", n=1)
+        insight_top_route = service.top_routes(filters, n=1)
+        insight_lines = build_insights(
+            filters,
+            kpi,
+            temporal_counts,
+            previous_kpi=comparison_kpi,
+            anomalies=summary["anomalous_trips"],
+            top_zone=insight_top_zone,
+            top_route=insight_top_route,
+            lang="id",
+        )
+        model_line = _model_insight()
+        if model_line:
+            insight_lines.append(model_line)
+    except Exception:
+        insight_lines = []
+    if insight_lines:
+        st.subheader("Insight Utama")
+        with st.container(border=True):
+            for insight_line in insight_lines:
+                st.markdown(f"- {insight_line}")
 
 active_view = st.segmented_control(
     "Pilih tampilan analisis",
@@ -671,11 +729,26 @@ if active_view == "Biaya & jarak":
         except Exception as exc:
             st.info(f"Ringkasan kualitas data belum tersedia: {exc}")
 
+    model_metrics = _load_model_metrics()
+    if model_metrics:
+        metrics = model_metrics.get("metrics", {})
+        with st.expander("Model prediksi total pembayaran (analitik lanjutan)"):
+            model_cols = st.columns(3)
+            model_cols[0].metric("RMSE (USD)", _money(metrics.get("rmse")))
+            model_cols[1].metric("MAE (USD)", _money(metrics.get("mae")))
+            model_cols[2].metric("R²", _number(metrics.get("r2")))
+            st.caption(
+                f"Model {model_metrics.get('model', '-')} memprediksi "
+                f"{model_metrics.get('target', 'total_amount')} dari fitur perjalanan; "
+                f"evaluasi pada {fmt_int(model_metrics.get('test_rows', 0))} data uji "
+                f"dari {fmt_int(model_metrics.get('sample_rows', 0))} sampel."
+            )
+
 if active_view == "Zona & rute":
     st.subheader("Dari mana dan ke mana orang bepergian?")
     st.caption(
         "Nama zona dan borough digunakan agar lokasi lebih mudah dipahami. "
-        "Dashboard tidak menampilkan peta karena data perjalanan tidak menyertakan koordinat."
+        "Peta choropleth menampilkan agregat per zona dari geometri resmi TLC, bukan lokasi individual."
     )
     pickup_rank = service.top_zones(filters, kind="pickup", n=15)
     dropoff_rank = service.top_zones(filters, kind="dropoff", n=15)

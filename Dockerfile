@@ -6,10 +6,11 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+# Default membaca Parquet dari HuggingFace (hf://). Untuk mode data lokal,
+# jalankan container dengan: docker run -e ABD_DATA_DIR=/app/data -v ...:...
 ENV PYTHONUNBUFFERED=1 \
     HOME=/tmp \
-    STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
-    ABD_DATA_DIR=/app/data
+    STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
