@@ -90,9 +90,9 @@ Identitas lengkap (nama, NIM, akun GitHub) dicantumkan di [`identitas.md`](ident
 
 ## Tautan Produk Data
 
-- **Live Dashboard (Streamlit Community Cloud):** `https://nyc-mobility-analytics-2025.streamlit.app/`
-- **Dataset Olahan (HuggingFace Datasets):** `https://huggingface.co/datasets/Nizar-186/nyc-taxi-processed-2025`
-- **Video Demo (3–4 Menit):** `https://youtu.be/[video_id]` atau Google Drive Link
+- **Live Dashboard (Streamlit Community Cloud):** https://nyc-mobility-analytics-2025.streamlit.app/
+- **Dataset Olahan (HuggingFace Datasets):** https://huggingface.co/datasets/Nizar-186/nyc-taxi-processed-2025
+- **Video Demo (3–4 Menit):** https://youtu.be/DbreJOsEU_0
 
 ---
 
