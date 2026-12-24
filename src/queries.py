@@ -22,7 +22,7 @@ from src.transform import (
 )
 from src.utils import (
     Filters,
-    build_where,
+    build_where_params,
     ensure_data,
     hf_pattern,
     payment_label,
@@ -108,9 +108,11 @@ def reset_connection() -> None:
         _precomputed_anomaly = None
 
 
-def _run(sql: str) -> pl.DataFrame:
+def _run(sql: str, params: list[object] | tuple[object, ...] | None = None) -> pl.DataFrame:
     cursor = get_connection().cursor()
     try:
+        if params:
+            return cursor.sql(sql, params=list(params)).pl()
         return cursor.sql(sql).pl()
     finally:
         cursor.close()
@@ -136,9 +138,10 @@ def _anomaly_condition() -> str:
     return f"({ANY_ANOMALY})"
 
 
-def _where(filters: Filters, valid_only: bool = True) -> str:
-    base = build_where(filters)
-    return f"{base} AND {_valid_trip_condition()}" if valid_only else base
+def _where(filters: Filters, valid_only: bool = True) -> tuple[str, list[object]]:
+    base, params = build_where_params(filters)
+    condition = f"{base} AND {_valid_trip_condition()}" if valid_only else base
+    return condition, params
 
 
 def _check(value, allowed, name: str) -> None:
@@ -228,12 +231,14 @@ def filter_option_labels() -> dict:
 
 
 def kpi_summary(filters: Filters, valid_only: bool = True) -> dict:
+    where_sql, params = _where(filters, valid_only)
     row = _run(
         f"""SELECT COUNT(*) AS total_trips,
                    AVG(total_amount) AS avg_fare,
                    AVG(trip_distance) AS avg_distance,
                    SUM(total_amount) AS total_revenue
-            FROM trips WHERE {_where(filters, valid_only)}"""
+            FROM trips WHERE {where_sql}""",
+        params,
     ).row(0, named=True)
     result = {key: value if value is not None else 0 for key, value in row.items()}
     result["avg_total_payment"] = result["avg_fare"]
@@ -260,12 +265,13 @@ def mobility_summary(filters: Filters) -> dict:
 
 
 def kpi_and_peak(filters: Filters, valid_only: bool = True) -> tuple[dict, pl.DataFrame]:
+    where_sql, params = _where(filters, valid_only)
     rows = _run(
         f"""WITH base AS (
                 SELECT isodow(tpep_pickup_datetime) AS pickup_dow,
                        hour(tpep_pickup_datetime) AS pickup_hour,
                        total_amount, trip_distance
-                FROM trips WHERE {_where(filters, valid_only)}
+                FROM trips WHERE {where_sql}
             )
             SELECT pickup_dow, pickup_hour,
                    COUNT(*) AS trips,
@@ -274,7 +280,8 @@ def kpi_and_peak(filters: Filters, valid_only: bool = True) -> tuple[dict, pl.Da
                    SUM(total_amount) AS total_revenue
             FROM base
             GROUP BY GROUPING SETS ((pickup_dow, pickup_hour), ())
-            ORDER BY 1 NULLS LAST, 2 NULLS LAST"""
+            ORDER BY 1 NULLS LAST, 2 NULLS LAST""",
+        params,
     )
     summary = rows.filter(pl.col("pickup_dow").is_null()).row(0, named=True)
     counts = rows.filter(pl.col("pickup_dow").is_not_null()).select(
@@ -297,14 +304,16 @@ def trips_by_period(
     filters: Filters, grain: str = "day", valid_only: bool = True
 ) -> pl.DataFrame:
     _check(grain, GRAINS, "grain")
+    where_sql, params = _where(filters, valid_only)
     return _run(
         f"""SELECT date_trunc('{grain}', tpep_pickup_datetime) AS period,
                    COUNT(*) AS trips,
                    AVG(total_amount) AS avg_fare,
                    AVG(trip_distance) AS avg_distance,
                    SUM(total_amount) AS revenue
-            FROM trips WHERE {_where(filters, valid_only)}
-            GROUP BY 1 ORDER BY 1"""
+            FROM trips WHERE {where_sql}
+            GROUP BY 1 ORDER BY 1""",
+        params,
     )
 
 
@@ -314,13 +323,14 @@ def daily_trend(
     window = int(window)
     if window < 1:
         raise ValueError("window harus >= 1")
+    where_sql, params = _where(filters, valid_only)
     daily = _run(
         f"""WITH grouped AS (
                 SELECT CAST(tpep_pickup_datetime AS DATE) AS day,
                        COUNT(*) AS trips,
                        AVG(total_amount) AS avg_fare,
                        SUM(total_amount) AS revenue
-                FROM trips WHERE {_where(filters, valid_only)}
+                FROM trips WHERE {where_sql}
                 GROUP BY 1
             )
             SELECT day, trips, avg_fare, revenue,
@@ -328,29 +338,34 @@ def daily_trend(
                    AVG(trips) OVER (
                        ORDER BY day ROWS BETWEEN {window - 1} PRECEDING AND CURRENT ROW
                    ) AS trips_ma
-            FROM grouped ORDER BY day"""
+            FROM grouped ORDER BY day""",
+        params,
     )
     return moving_average(daily, "avg_fare", window, "avg_fare_ma")
 
 
 def hourly_pattern(filters: Filters, valid_only: bool = True) -> pl.DataFrame:
+    where_sql, params = _where(filters, valid_only)
     return _run(
         f"""SELECT hour(tpep_pickup_datetime) AS pickup_hour,
                    COUNT(*) AS trips,
                    AVG(total_amount) AS avg_fare,
                    AVG(trip_distance) AS avg_distance
-            FROM trips WHERE {_where(filters, valid_only)}
-            GROUP BY 1 ORDER BY 1"""
+            FROM trips WHERE {where_sql}
+            GROUP BY 1 ORDER BY 1""",
+        params,
     )
 
 
 def dow_hour_counts(filters: Filters, valid_only: bool = True) -> pl.DataFrame:
+    where_sql, params = _where(filters, valid_only)
     return _run(
         f"""SELECT isodow(tpep_pickup_datetime) AS pickup_dow,
                    hour(tpep_pickup_datetime) AS pickup_hour,
                    COUNT(*) AS trips
-            FROM trips WHERE {_where(filters, valid_only)}
-            GROUP BY 1, 2 ORDER BY 1, 2"""
+            FROM trips WHERE {where_sql}
+            GROUP BY 1, 2 ORDER BY 1, 2""",
+        params,
     )
 
 
@@ -365,12 +380,14 @@ def _histogram(
     width, upper = float(bin_width), float(maximum)
     if not math.isfinite(width) or not math.isfinite(upper) or width <= 0 or upper <= 0:
         raise ValueError("bin_width dan maximum harus berupa angka finite > 0")
+    where_sql, where_params = _where(filters, valid_only)
     counts = _run(
-        f"""SELECT CAST(floor({column} / {width}) * {width} AS DOUBLE) AS bin_start,
+        f"""SELECT CAST(floor({column} / ?) * ? AS DOUBLE) AS bin_start,
                    COUNT(*) AS trips
             FROM trips
-            WHERE {_where(filters, valid_only)} AND {column} >= 0 AND {column} < {upper}
-            GROUP BY 1 ORDER BY 1"""
+            WHERE {where_sql} AND {column} >= ? AND {column} < ?
+            GROUP BY 1 ORDER BY 1""",
+        [width, width, *where_params, 0.0, upper],
     )
     return counts.with_columns((pl.col("bin_start") + width).alias("bin_end"))
 
@@ -397,6 +414,7 @@ def distribution_stats(
     filters: Filters, column: str = "total_amount", valid_only: bool = False
 ) -> pl.DataFrame:
     _check(column, METRIC_COLUMNS, "column")
+    where_sql, params = _where(filters, valid_only)
     stats = _run(
         f"""SELECT COUNT({column}) AS n,
                    MIN({column}) AS min,
@@ -407,7 +425,8 @@ def distribution_stats(
                    MAX({column}) AS max,
                    AVG({column}) AS mean,
                    STDDEV_SAMP({column}) AS std
-            FROM trips WHERE {_where(filters, valid_only)}"""
+            FROM trips WHERE {where_sql}""",
+        params,
     )
     stats = stats.with_columns((pl.col("q3") - pl.col("q1")).alias("iqr"))
     return stats.with_columns(
@@ -425,22 +444,26 @@ def anomaly_summary(filters: Filters) -> pl.DataFrame:
         f'COUNT(*) FILTER (WHERE {condition}) AS "{label}"'
         for label, condition in ANOMALY_RULES.items()
     )
-    wide = _run(f"SELECT {columns} FROM trips WHERE {build_where(filters)}")
+    where_sql, params = build_where_params(filters)
+    wide = _run(f"SELECT {columns} FROM trips WHERE {where_sql}", params)
     return wide.unpivot(variable_name="reason", value_name="trips").sort(
         "trips", descending=True
     )
 
 
 def anomaly_unique_count(filters: Filters) -> int:
+    where_sql, params = build_where_params(filters)
     row = _run(
         f"""SELECT COUNT(*) AS unique_anomalies FROM trips
-            WHERE {build_where(filters)} AND {_anomaly_condition()}"""
+            WHERE {where_sql} AND {_anomaly_condition()}""",
+        params,
     ).row(0, named=True)
     return int(row["unique_anomalies"])
 
 
 def anomaly_samples(filters: Filters, limit: int = 200) -> pl.DataFrame:
     limit = _positive_limit(limit, "limit", 10_000)
+    where_sql, params = build_where_params(filters)
     sample = _run(
         f"""SELECT tpep_pickup_datetime, tpep_dropoff_datetime, PULocationID, DOLocationID,
                    pu.Zone AS pickup_zone, pu.Borough AS pickup_borough,
@@ -449,9 +472,10 @@ def anomaly_samples(filters: Filters, limit: int = 200) -> pl.DataFrame:
             FROM trips
             LEFT JOIN taxi_zones pu ON pu.LocationID = PULocationID
             LEFT JOIN taxi_zones dz ON dz.LocationID = DOLocationID
-            WHERE {build_where(filters)} AND {_anomaly_condition()}
+            WHERE {where_sql} AND {_anomaly_condition()}
             ORDER BY abs(total_amount) DESC NULLS LAST
-            LIMIT {limit}"""
+            LIMIT ?""",
+        [*params, limit],
     )
     return flag_anomalies(sample)
 
@@ -464,9 +488,12 @@ def top_zones(
 ) -> pl.DataFrame:
     _check(kind, ZONE_COLUMNS, "kind")
     column = ZONE_COLUMNS[kind]
+    where_sql, where_params = _where(filters, valid_only)
+    params = list(where_params)
     limit_clause = ""
     if n is not None:
-        limit_clause = f"LIMIT {_positive_limit(n, 'n', 265)}"
+        limit_clause = "LIMIT ?"
+        params.append(_positive_limit(n, "n", 265))
     zones = _run(
         f"""WITH grouped AS (
                 SELECT {column} AS zone_id,
@@ -474,7 +501,7 @@ def top_zones(
                    AVG(total_amount) AS avg_fare,
                    AVG(trip_distance) AS avg_distance,
                    SUM(total_amount) AS revenue
-                FROM trips WHERE {_where(filters, valid_only)} AND {column} IS NOT NULL
+                FROM trips WHERE {where_sql} AND {column} IS NOT NULL
                 GROUP BY 1
              ), totals AS (SELECT SUM(trips) AS total_trips FROM grouped)
              SELECT g.*, g.trips * 100.0 / NULLIF(t.total_trips, 0) AS share_of_selection,
@@ -485,7 +512,8 @@ def top_zones(
                         ' (' || COALESCE(z.Borough, 'Unknown') || ')' AS zone
              FROM grouped g CROSS JOIN totals t
              LEFT JOIN taxi_zones z ON z.LocationID = g.zone_id
-             ORDER BY trips DESC {limit_clause}"""
+             ORDER BY trips DESC {limit_clause}""",
+        params,
     )
     return zones
 
@@ -494,6 +522,7 @@ def top_routes(
     filters: Filters, n: int = 15, valid_only: bool = True
 ) -> pl.DataFrame:
     limit = _positive_limit(n, "n", 10_000)
+    where_sql, params = _where(filters, valid_only)
     routes = _run(
         f"""WITH grouped AS (
                 SELECT PULocationID AS pu_zone_id, DOLocationID AS do_zone_id,
@@ -501,7 +530,7 @@ def top_routes(
                    AVG(total_amount) AS avg_fare,
                    AVG(trip_distance) AS avg_distance
                 FROM trips
-                WHERE {_where(filters, valid_only)}
+                WHERE {where_sql}
                   AND PULocationID IS NOT NULL AND DOLocationID IS NOT NULL
                 GROUP BY 1, 2
              ), totals AS (SELECT SUM(trips) AS total_trips FROM grouped)
@@ -513,7 +542,8 @@ def top_routes(
              FROM grouped g CROSS JOIN totals t
              LEFT JOIN taxi_zones p ON p.LocationID = g.pu_zone_id
              LEFT JOIN taxi_zones d ON d.LocationID = g.do_zone_id
-             ORDER BY trips DESC LIMIT {limit}"""
+             ORDER BY trips DESC LIMIT ?""",
+        [*params, limit],
     )
     labels = [
         f"{pickup} ({pickup_borough}) → {dropoff} ({dropoff_borough})"
@@ -537,6 +567,7 @@ def trip_details(
     _check(order_by, DETAIL_ORDER_COLUMNS, "order_by")
     row_limit = _positive_limit(limit, "limit", 100_000)
     direction = "DESC" if descending else "ASC"
+    where_sql, params = _where(filters, valid_only)
     details = _run(
         f"""SELECT trips.tpep_pickup_datetime, trips.tpep_dropoff_datetime,
                    trips.PULocationID, trips.DOLocationID,
@@ -548,7 +579,8 @@ def trip_details(
              FROM trips
              LEFT JOIN taxi_zones pu ON pu.LocationID = trips.PULocationID
              LEFT JOIN taxi_zones dz ON dz.LocationID = trips.DOLocationID
-             WHERE {_where(filters, valid_only)}
-            ORDER BY {order_by} {direction} LIMIT {row_limit}"""
+             WHERE {where_sql}
+            ORDER BY {order_by} {direction} LIMIT ?""",
+        [*params, row_limit],
     )
     return add_trip_columns(details)

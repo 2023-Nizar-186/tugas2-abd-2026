@@ -8,11 +8,9 @@ app_port: 8501
 pinned: false
 ---
 
-> **Catatan:** Blok YAML di atas adalah konfigurasi HuggingFace Spaces (Docker, port 8501). Biarkan tetap berada di baris paling atas README; ubah `title` sesuai nama produk data tim.
-
 # Tugas 2: Data Product — Dashboard Analitik Interaktif
 
-Template repositori tim untuk **Tugas 2** mata kuliah **Analisis Big Data** (S1 Teknik Informatika / Sistem Informasi).
+Laporan proyek **NYC Mobility Analytics Dashboard** untuk **Tugas 2** mata kuliah **Analisis Big Data** (S1 Teknik Informatika / Sistem Informasi).
 
 ---
 
@@ -35,7 +33,7 @@ Template repositori tim untuk **Tugas 2** mata kuliah **Analisis Big Data** (S1 
 | **Phase 1: Pitch dan Architecture** | Pertemuan 8 | Pertemuan 10 | Pembentukan tim, fork repositori dan pengisian `identitas.md`, pengajuan proposal topik dan skema arsitektur data di `docs/architecture.md`. |
 | **Phase 2: Data Pipeline dan Query Engine** | Pertemuan 10 | Pertemuan 11 | Integrasi DuckDB/Polars backend, skrip ekstraksi data dan caching efisien siap dihubungkan ke Streamlit. |
 | **Phase 3: Streamlit UI dan Staging Space** | Pertemuan 11 | Pertemuan 12 | Prototype dashboard live di HuggingFace Spaces (staging), pengujian interaktivitas widget dan chart Plotly. |
-| **Final Release dan Presentasi** | Pertemuan 12 | Minggu 14 | Final deployment production, video demo 3–5 menit, penyelesaian laporan `README.md`. Presentasi tim bergiliran mulai Minggu 12/13, selesai paling lambat Minggu 14. |
+| **Final Release dan Presentasi** | Pertemuan 12 | Minggu 14 | Final deployment production, video demo 3–4 menit, penyelesaian laporan `README.md`. Presentasi tim bergiliran mulai Minggu 12/13, selesai paling lambat Minggu 14. |
 
 ---
 
@@ -84,17 +82,17 @@ Identitas lengkap (nama, NIM, akun GitHub) dicantumkan di [`identitas.md`](ident
 
 | No | Nama | Peran / Kontribusi Utama |
 |:--:|------|--------------------------|
-| 1 | Ahmad Nizar Rusdiawan | Lead Architect / Data Pipeline |
-| 2 | Thariq Fadhlurrahman | Backend Query / DuckDB Engine |
-| 3 | Afllah Abdi Pratomo | Frontend Streamlit / Visualisasi |
+| 1 | Ahmad Nizar Rusdiawan | Repo & Deploy Maintainer — CI/CD, Docker, deploy Streamlit Community Cloud, README, arsitektur, dan pipeline data |
+| 2 | Thariq Fadhlurrahman | Data Backend — pipeline data, DuckDB/Polars, publikasi HuggingFace Datasets, analitik lanjutan, dan test |
+| 3 | Afllah Abdi Pratomo | Aplikasi Frontend — Streamlit UI, filter, Plotly/choropleth, caching, dan narasi insight |
 
 ---
 
 ## Tautan Produk Data
 
-- **Live Dashboard (HuggingFace Spaces):** `https://nyc-mobility-analytics-2025.streamlit.app/`
+- **Live Dashboard (Streamlit Community Cloud):** `https://nyc-mobility-analytics-2025.streamlit.app/`
 - **Dataset Olahan (HuggingFace Datasets):** `https://huggingface.co/datasets/Nizar-186/nyc-taxi-processed-2025`
-- **Video Demo (3–5 Menit):** `https://youtu.be/[video_id]` atau Google Drive Link
+- **Video Demo (3–4 Menit):** `https://youtu.be/[video_id]` atau Google Drive Link
 
 ---
 
@@ -120,18 +118,42 @@ docker run -p 8501:8501 bigdata-dashboard
 ```text
 .
 ├── .github/
+│   ├── scripts/
+│   │   └── bangunkan_app.py     # Membangunkan dashboard via Playwright
 │   └── workflows/
-│       └── lint_check.yml       # Pemeriksaan otomatis GitHub Actions
+│       ├── lint_check.yml       # CI: lint, compile, pytest
+│       └── jaga_app_aktif.yml   # Cron keep-alive dashboard
 ├── data/
-│   └── README.md                # Petunjuk pengunduhan dataset besar
+│   ├── README.md                # Petunjuk pengunduhan dan skema dataset
+│   ├── taxi_zone_lookup.csv     # Lookup ID zona TLC ke nama/borough
+│   ├── taxi_zones.geojson       # Geometri polygon peta zona TLC
+│   └── model_metrics.json       # Metrik evaluasi model analitik lanjutan
 ├── docs/
-│   └── architecture.md          # Dokumen Pitch & Arsitektur Data Product (Phase 1)
+│   ├── architecture.md          # Dokumen arsitektur data product
+│   └── tutorial_deploy.md       # Tutorial deploy dan CI/CD
+├── scripts/
+│   ├── unduh_data.py            # Unduh data mentah NYC TLC 2025
+│   ├── preprocess.py            # Pipeline preprocessing Parquet (Polars)
+│   ├── build_dataset.py         # Utilitas pembentukan flag anomali (DuckDB)
+│   ├── benchmark.py             # Benchmark waktu kueri DuckDB
+│   └── train_model.py           # Pipeline analitik lanjutan dan evaluasi model
 ├── src/
-│   └── queries.py               # Modul kueri DuckDB dan transformasi Polars
+│   ├── queries.py               # Kueri DuckDB berparameter dan transformasi Polars
+│   ├── service.py               # Layer cache Streamlit untuk kueri
+│   ├── insights.py              # Narasi insight dan laporan kualitas data
+│   ├── transform.py             # Transformasi Polars dan aturan anomali
+│   ├── utils.py                 # Utilitas data, filter, dan helper query
+│   └── zones.py                 # Pemetaan zona dan lookup geografis
+├── tests/
+│   ├── test_queries.py          # Test query engine DuckDB
+│   ├── test_sources.py          # Test sumber data HF/lokal
+│   ├── test_insights.py         # Test narasi insight dan kualitas data
+│   ├── test_build_dataset.py    # Test pipeline build dataset
+│   └── test_model.py            # Test pipeline analitik lanjutan
 ├── app.py                       # Skrip utama aplikasi Streamlit
-├── Dockerfile                   # Konfigurasi container
-├── identitas.md                 # Nama, NIM, dan akun GitHub anggota
-├── requirements.txt             # Daftar pustaka Python
+├── Dockerfile                   # Konfigurasi container lokal
+├── identitas.md                 # Nama, NIM, peran, dan akun GitHub anggota
+├── requirements.txt             # Daftar pustaka Python dengan versi terkunci
 └── README.md                    # Laporan utama proyek tim
 ```
 
@@ -139,17 +161,20 @@ docker run -p 8501:8501 bigdata-dashboard
 
 ## Insight Utama
 
-Tuliskan minimal 5 temuan yang didukung data dari dashboard (satu butir per temuan, sebutkan angka/grafiknya).
-
-1. [Isi insight 1]
+1. Jam paling ramai adalah Kamis pukul 18:00–19:00, dengan 483.835 perjalanan bersih (1,04%), berdasarkan grafik distribusi perjalanan per jam; secara agregat, jam 18:00 mencatat 3.103.760 perjalanan (6,69%).
+2. Zona pickup paling aktif adalah Upper East Side South (Manhattan), dengan 2.063.887 perjalanan atau 4,45% dari seluruh perjalanan bersih, berdasarkan grafik ranking zona pickup.
+3. Zona drop-off paling aktif adalah Upper East Side North (Manhattan), dengan 1.887.060 perjalanan (4,07% dari perjalanan bersih), berdasarkan grafik ranking zona tujuan.
+4. Rata-rata pembayaran adalah $26,91, sedangkan median pembayaran adalah $21,30, berdasarkan statistik distribusi pembayaran pada seluruh 48.722.573 catatan 2025 (termasuk anomali, sesuai panel dashboard).
+5. Rata-rata jarak perjalanan adalah 6,84 mil, dengan median 1,85 mil, berdasarkan grafik distribusi jarak pada seluruh catatan 2025; rata-rata tertarik oleh jarak ekstrem, sedangkan pada perjalanan bersih rata-ratanya 3,49 mil dan mediannya 1,91 mil.
+6. Terdapat 2.306.591 perjalanan anomali atau 4,73% dari seluruh catatan 2025, terutama karena Jarak nol, tarif > 0 (1.327.183 catatan), diikuti Total amount negatif (973.721 catatan), berdasarkan ringkasan anomali dashboard.
 
 ---
 
 ## Etika Data dan UU PDP
 
-Jelaskan apakah dataset memuat data pribadi (UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi), risiko yang mungkin muncul dari dashboard, dan cara tim melindunginya (misalnya anonimisasi, agregasi per wilayah, tidak menampilkan baris individu).
+Dataset NYC TLC Yellow Taxi Trip Records 2025 merupakan data publik yang telah dianonimkan: tidak memuat nama penumpang atau pengemudi, NIK, nomor telepon, nomor kartu kredit, maupun alamat/koordinat presisi. Data hanya memuat waktu penjemputan/pengantaran, ID zona TLC, jarak, komponen tarif, kode jenis pembayaran, dan kode tarif. Meskipun demikian, kombinasi stempel waktu presisi dan zona pickup/drop-off masih berpotensi menimbulkan risiko inferensi pergerakan atau re-identifikasi tidak langsung apabila digabungkan dengan data eksternal; menampilkan contoh baris individual juga berisiko memperlihatkan pola perjalanan tertentu.
 
-[Isi pembahasan etika data]
+Dashboard memitigasi risiko tersebut dengan: (1) menjalankan filter dan agregasi di DuckDB serta menampilkan ringkasan dan ranking per zona/periode, bukan dataset mentah; (2) membatasi jumlah baris pada tampilan detail dan tidak menampilkan identifier pribadi apa pun; (3) tidak menyimpan data masukan pengguna dan tidak mempublikasikan dataset mentah di repositori GitHub; (4) hanya mempublikasikan Parquet terproses yang sudah dibersihkan di HuggingFace Datasets publik. Praktik ini sejalan dengan prinsip UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi, khususnya minimisasi data, pembatasan tujuan penggunaan, dan pengendalian risiko re-identifikasi.
 
 ---
 

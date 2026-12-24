@@ -88,7 +88,7 @@ Preprocessing membentuk fitur turunan dan flag anomali menggunakan Polars, lalu 
 Untuk mengikuti Langkah 9a, gunakan entry point pipeline berikut:
 
 ```bash
-python src/pipeline.py
+python scripts/preprocess.py
 ```
 
 Pipeline akan membaca `data/yellow_tripdata_2025-*.parquet` dan menghasilkan file terproses di `data/processed/`. Menjalankannya lagi akan melewati output yang masih lebih baru daripada input, sehingga tidak menumpuk duplikat.
@@ -147,6 +147,16 @@ File Parquet di kedua folder sudah tercakup oleh aturan `.gitignore` (`*.parquet
 Lookup `taxi_zone_lookup.csv` adalah referensi resmi TLC yang dipakai backend untuk menerjemahkan `LocationID` menjadi nama zona, borough, dan service zone. File kecil ini boleh disimpan di repository; file Parquet tetap tidak boleh di-commit.
 
 `taxi_zones.geojson` berisi polygon Taxi Zone resmi yang digunakan untuk peta aktivitas zona di dashboard.
+
+### 5. Analitik Lanjutan dan Evaluasi Model
+
+Latih ulang model prediksi `total_amount` (DuckDB membaca `hf://` secara default, sampel reservoir dibatasi 100.000 baris, `HistGradientBoostingRegressor`, split 80/20):
+
+```bash
+python scripts/train_model.py
+```
+
+Skrip hanya membaca kolom yang diperlukan, mengonversi fitur ke `float32`, tidak menyimpan model, dan menulis ringkasan metrik kecil ke `data/model_metrics.json` (RMSE, MAE, R²). Dashboard hanya memuat JSON tersebut sehingga startup tetap ringan. Opsi: `--sample-size`, `--test-size`, `--seed`, dan `--output`.
 
 ---
 

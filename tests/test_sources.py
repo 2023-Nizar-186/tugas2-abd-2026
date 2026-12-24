@@ -1,5 +1,7 @@
 """Tes pemilihan sumber data: Hugging Face default dan fallback lokal."""
 
+from datetime import datetime
+
 from src import queries as q
 from src import utils
 
@@ -48,3 +50,19 @@ def test_local_parquet_source(monkeypatch, tmp_path):
     monkeypatch.setattr(q, "ensure_data", lambda: [tmp_path / "a.parquet"])
     expected_path = (tmp_path / "a.parquet").resolve().as_posix()
     assert q._parquet_source() == f"['{expected_path}']"
+
+
+def test_build_where_params_uses_bound_parameters():
+    filters = utils.Filters(
+        "2025-01-01",
+        "2025-01-31",
+        pickup_zones=(1, 2),
+        payment_types=(1,),
+    )
+    sql, params = utils.build_where_params(filters)
+    assert sql.count("?") == 5
+    assert "TIMESTAMP '" not in sql
+    assert "PULocationID IN (?,?)" in sql
+    assert "payment_type IN (?)" in sql
+    assert params[:2] == [datetime(2025, 1, 1), datetime(2025, 2, 1)]
+    assert params[2:] == [1, 2, 1]

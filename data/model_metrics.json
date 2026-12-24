@@ -1,0 +1,24 @@
+{
+  "target": "total_amount",
+  "model": "HistGradientBoostingRegressor",
+  "features": [
+    "trip_distance",
+    "passenger_count",
+    "RatecodeID",
+    "PULocationID",
+    "DOLocationID",
+    "pickup_hour",
+    "pickup_dow"
+  ],
+  "sample_rows": 95376,
+  "train_rows": 76300,
+  "test_rows": 19076,
+  "test_size": 0.2,
+  "random_state": 42,
+  "metrics": {
+    "rmse": 7.9884,
+    "mae": 4.6064,
+    "r2": 0.8656
+  },
+  "memory_strategy": "DuckDB projection + reservoir sample terbatas, float32, tanpa menyimpan model/Parquet di memori dashboard"
+}
